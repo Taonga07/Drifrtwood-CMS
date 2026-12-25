@@ -2,13 +2,12 @@
   "name": "react-example",
   "private": true,
   "version": "0.0.0",
-  "type": "module",
   "scripts": {
-    "dev": "webpack serve --mode development",
-    "build": "webpack --mode production",
-    "start": "webpack serve --mode production",
-    "preview": "webpack serve --mode production",
-    "clean": "rm -rf dist",
+    "dev": "rm -rf dist build && tsc && tailwindcss -i src/index.css -o dist/styles.css && cp index.html public/favicon.ico public/.nojekyll dist/ && webpack serve --mode development --entry ./build/main.js --output-path ./dist --static ./dist --host 0.0.0.0 --port 3000 --allowed-hosts all --history-api-fallback --no-hot --no-live-reload --no-client",
+    "build": "rm -rf dist build && tsc && tailwindcss -i src/index.css -o dist/styles.css --minify && cp index.html public/favicon.ico public/.nojekyll dist/ && webpack --mode production --entry ./build/main.js --output-path ./dist",
+    "start": "npm run dev",
+    "preview": "webpack serve --mode production --entry ./build/main.js --output-path ./dist --static ./dist --host 0.0.0.0 --port 3000 --allowed-hosts all --history-api-fallback",
+    "clean": "rm -rf dist build",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -28,16 +27,10 @@
     "smol-toml": "^1.8.0"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.5",
+    "@tailwindcss/cli": "^4.3.5",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.14.0",
-    "copy-webpack-plugin": "^14.0.0",
-    "css-loader": "^7.1.5",
-    "html-webpack-plugin": "^5.6.8",
-    "mini-css-extract-plugin": "^2.10.2",
-    "postcss-loader": "^8.2.2",
     "tailwindcss": "^4.1.14",
-    "ts-loader": "9",
     "typescript": "~5.8.2",
     "webpack": "^5.114.4",
     "webpack-cli": "^8.0.0",
