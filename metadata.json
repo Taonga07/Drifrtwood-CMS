@@ -1,7 +1,0 @@
-{
-  "name": "driftwood CMS",
-  "description": "Content Management System for Hugo static sites connected to GitHub repositories and local device storage.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
-
