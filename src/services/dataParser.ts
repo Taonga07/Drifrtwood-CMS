@@ -70,16 +70,24 @@ export function serializeDataFileContent(data: any, format: DataFormat): string 
   }).trim() + '\n';
 }
 
+export function toHugoDataAccessor(filePath: string): string {
+  const clean = filePath
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/^data\//i, '')
+    .replace(/\.(yaml|yml|json|toml)$/i, '');
+  return clean
+    .split('/')
+    .filter(Boolean)
+    .map((part) => (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(part) ? `.${part}` : ` (index "${part}")`))
+    .join('');
+}
+
 export function generateHugoSnippet(filePath: string, parsedData: any): {
   dotPath: string;
   templateExample: string;
 } {
-  // Hugo resolves data files relative to data/ folder
-  // e.g. data/team.yaml -> site.Data.team
-  // data/products/pricing.json -> site.Data.products.pricing
-  const cleanPath = filePath.replace(/^data\//, '').replace(/\.(yaml|yml|json|toml)$/, '');
-  const segments = cleanPath.split('/').filter(Boolean);
-  const dotPath = `site.Data.${segments.join('.')}`;
+  const dotPath = `site.Data${toHugoDataAccessor(filePath)}`;
 
   const isArray = Array.isArray(parsedData);
   let templateExample = '';
@@ -105,9 +113,18 @@ export function generateHugoSnippet(filePath: string, parsedData: any): {
   return { dotPath, templateExample };
 }
 
-export function getNestedValue(obj: any, path: string): any {
-  if (!obj || typeof obj !== 'object' || !path) return undefined;
-  return path.split('.').reduce((acc, part) => (acc && typeof acc === 'object' ? acc[part] : undefined), obj);
+export function getNestedValue(obj: any, path?: string): any {
+  if (!path || !path.trim()) return obj;
+  if (obj && typeof obj === 'object' && path in obj) return obj[path];
+  const parts = path.trim().replace(/^\./, '').split('.').filter(Boolean);
+  let curr = obj;
+  for (const part of parts) {
+    if (curr === null || curr === undefined) return undefined;
+    if (Array.isArray(curr) && /^\d+$/.test(part)) curr = curr[Number(part)];
+    else if (typeof curr === 'object') curr = curr[part];
+    else return undefined;
+  }
+  return curr;
 }
 
 export function setNestedValue(obj: Record<string, any>, path: string, value: any): Record<string, any> {

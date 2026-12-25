@@ -81,7 +81,7 @@ export const RawDataEditor: React.FC<RawDataEditorProps> = ({
         <Space size={8}>
           <Tag
             color={format === 'json' ? 'gold' : format === 'toml' ? 'cyan' : 'blue'}
-            bordered={false}
+            variant="filled"
             style={{ margin: 0, textTransform: 'uppercase', fontFamily: "'JetBrains Mono', monospace" }}
           >
             {format}

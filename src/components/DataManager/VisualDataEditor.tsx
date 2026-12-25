@@ -31,6 +31,7 @@ import {
 } from '@ant-design/icons';
 import { DataSchema, SchemaFieldDef } from '../../types';
 import { schemaService } from '../../services/schemaService';
+import { validateFieldValue } from '../../utils/validation';
 
 const { Text } = Typography;
 
@@ -251,10 +252,12 @@ export const VisualDataEditor: React.FC<VisualDataEditorProps> = ({
             Boolean(def?.required) &&
             (val === undefined || val === null || val === '' || (Array.isArray(val) && val.length === 0));
 
+          const validationError = def ? validateFieldValue(def, val) : null;
+
           return (
             <Col xs={24} md={isWide ? 24 : 12} key={key}>
               <Flex vertical gap={4}>
-                <Flex align="center" gap={6}>
+                <Flex align="center" gap={6} wrap>
                   <Text strong style={{ fontSize: 12 }}>
                     {def?.label || key}
                   </Text>
@@ -268,11 +271,21 @@ export const VisualDataEditor: React.FC<VisualDataEditorProps> = ({
                       *
                     </Text>
                   )}
+                  {def?.pattern && (
+                    <Text type="secondary" className="font-mono text-[10px]">
+                      /{def.pattern}/
+                    </Text>
+                  )}
                 </Flex>
                 {def
                   ? renderSchemaControl(def, val, (v) => onFieldChange(key, v))
                   : renderDynamicControl(key, val, (v) => onFieldChange(key, v))}
-                {def?.description && (
+                {validationError && (
+                  <Text type="danger" style={{ fontSize: 11 }}>
+                    {validationError}
+                  </Text>
+                )}
+                {def?.description && !validationError && (
                   <Text type="secondary" style={{ fontSize: 11 }}>
                     {def.description}
                   </Text>
@@ -425,7 +438,7 @@ export const VisualDataEditor: React.FC<VisualDataEditorProps> = ({
                       {String(itemTitle)}
                     </Text>
                     {item?.id && (
-                      <Tag bordered={false} style={{ margin: 0, fontSize: 10 }}>
+                      <Tag variant="filled" style={{ margin: 0, fontSize: 10 }}>
                         {item.id}
                       </Tag>
                     )}

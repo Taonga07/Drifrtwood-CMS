@@ -188,7 +188,7 @@ export const CmsConfigView: React.FC<CmsConfigViewProps> = ({
           </Title>
         ) : (
           <Text type="secondary" style={{ fontSize: 12 }}>
-            Set your production branch, folders, and sidebar views.
+            Set your production branch, folders, and default sidebar views (each view sets a root folder and optional hidden filters — all files remain accessible).
           </Text>
         )}
         <Popconfirm title="Reset workspace settings to defaults?" onConfirm={onReset} okText="Reset">
@@ -471,6 +471,16 @@ export const CmsConfigView: React.FC<CmsConfigViewProps> = ({
                               value={item.searchFilter || ''}
                               onChange={(e) => updateItem(item.id, { searchFilter: e.target.value })}
                               placeholder="Optional"
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={12} sm={6}>
+                          <Form.Item label="Path regex (hidden filter)" style={{ marginBottom: 8 }}>
+                            <Input
+                              value={item.pathRegex || ''}
+                              onChange={(e) => updateItem(item.id, { pathRegex: e.target.value })}
+                              placeholder="e.g. ^content/(?!archive)"
+                              className="font-mono"
                             />
                           </Form.Item>
                         </Col>

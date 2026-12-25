@@ -1,8 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Button, Card, Empty, Flex, Popconfirm, Space, Typography, theme } from 'antd';
+import { Button, Card, Empty, Flex, Popconfirm, Typography, theme } from 'antd';
 import {
   CheckCircleOutlined,
-  CloudUploadOutlined,
   DeleteOutlined,
   DiffOutlined,
   EditOutlined,
@@ -15,7 +14,6 @@ const { Text } = Typography;
 
 interface LocalChangesPanelProps {
   localChanges: LocalChangeItem[];
-  onOpenCommitModal: (paths: string[]) => void;
   onDiscardPaths?: (paths: string[]) => Promise<void>;
   onOpenFile: (path: string) => void;
   discarding: boolean;
@@ -23,7 +21,6 @@ interface LocalChangesPanelProps {
 
 export const LocalChangesPanel: React.FC<LocalChangesPanelProps> = ({
   localChanges,
-  onOpenCommitModal,
   onDiscardPaths,
   onOpenFile,
   discarding
@@ -71,36 +68,23 @@ export const LocalChangesPanel: React.FC<LocalChangesPanelProps> = ({
         </Flex>
       }
       extra={
-        localChanges.length > 0 ? (
-          <Space size="small" wrap>
-            {onDiscardPaths && (
-              <Popconfirm
-                title={`Undo all ${localChanges.length} staged change(s)?`}
-                description="All staged edits will revert to the last commit."
-                okText="Undo all"
-                okButtonProps={{ danger: true }}
-                onConfirm={() => onDiscardPaths(allPaths)}
-              >
-                <Button
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  loading={discarding}
-                >
-                  Undo all
-                </Button>
-              </Popconfirm>
-            )}
-
+        localChanges.length > 0 && onDiscardPaths ? (
+          <Popconfirm
+            title={`Undo all ${localChanges.length} staged change(s)?`}
+            description="All staged edits will revert to the last commit."
+            okText="Undo all"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => onDiscardPaths(allPaths)}
+          >
             <Button
               size="small"
-              type="primary"
-              icon={<CloudUploadOutlined />}
-              onClick={() => onOpenCommitModal(allPaths)}
+              danger
+              icon={<DeleteOutlined />}
+              loading={discarding}
             >
-              Commit ({localChanges.length})
+              Undo all
             </Button>
-          </Space>
+          </Popconfirm>
         ) : undefined
       }
     >

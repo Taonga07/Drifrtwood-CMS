@@ -18,11 +18,10 @@ import {
   INSERT_UNORDERED_LIST_COMMAND
 } from '@lexical/list';
 import { $setBlocksType } from '@lexical/selection';
-import { Button, Tooltip, Select, Space, Divider, Tag } from 'antd';
+import { Button, Tooltip, Select, Space, Divider } from 'antd';
 import {
   BoldOutlined,
   ItalicOutlined,
-  UnderlineOutlined,
   StrikethroughOutlined,
   CodeOutlined,
   UndoOutlined,
@@ -32,26 +31,26 @@ import {
   CommentOutlined,
   PictureOutlined,
   AppstoreAddOutlined,
-  SettingOutlined,
-  SunOutlined,
-  MoonOutlined,
+  DatabaseOutlined,
   FormatPainterOutlined
 } from '@ant-design/icons';
 import { useUserSettings } from '../../context/UserSettingsContext';
 
 interface LexicalToolbarProps {
   onOpenShortcodeModal: () => void;
+  onOpenDataModal?: () => void;
   onOpenMediaPicker: () => void;
   onOpenSettings?: () => void;
 }
 
 export const LexicalToolbar: React.FC<LexicalToolbarProps> = ({
   onOpenShortcodeModal,
+  onOpenDataModal,
   onOpenMediaPicker,
   onOpenSettings
 }) => {
   const [editor] = useLexicalComposerContext();
-  const { settings, isDark, toggleThemeMode, applyNotionPreset, applyClassicPreset } = useUserSettings();
+  const { settings, applyNotionPreset, applyClassicPreset } = useUserSettings();
 
   const applyHeading = (level: string) => {
     editor.update(() => {
@@ -190,7 +189,7 @@ export const LexicalToolbar: React.FC<LexicalToolbarProps> = ({
           </Button>
         </Tooltip>
 
-        <Tooltip title="Insert Hugo Shortcode (Figure, YouTube, Notice, Highlight)">
+        <Tooltip title="Insert Hugo Shortcode (Carousel, Notice, Figure, etc.)">
           <Button
             size="small"
             type="primary"
@@ -201,6 +200,18 @@ export const LexicalToolbar: React.FC<LexicalToolbarProps> = ({
             Hugo Shortcode
           </Button>
         </Tooltip>
+
+        {onOpenDataModal && (
+          <Tooltip title="Insert Hugo Data from data/">
+            <Button
+              size="small"
+              icon={<DatabaseOutlined />}
+              onClick={onOpenDataModal}
+            >
+              Data
+            </Button>
+          </Tooltip>
+        )}
       </Space>
 
       {/* Right side editor style and appearance controls */}
@@ -224,16 +235,6 @@ export const LexicalToolbar: React.FC<LexicalToolbarProps> = ({
             <span>📝</span>
             <span>{settings.editorLayout === 'notion' ? 'Notion Mode' : 'Classic Mode'}</span>
           </button>
-        </Tooltip>
-
-        <Tooltip title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}>
-          <Button
-            size="small"
-            type="text"
-            icon={isDark ? <SunOutlined className="text-amber-400" /> : <MoonOutlined className="text-slate-600" />}
-            onClick={toggleThemeMode}
-            className="text-xs"
-          />
         </Tooltip>
 
         {onOpenSettings && (

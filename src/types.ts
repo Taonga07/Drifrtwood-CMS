@@ -277,6 +277,26 @@ export interface SchemaFieldDef {
   options?: string[];
   section?: string;
   description?: string;
+  pattern?: string;
+  patternMessage?: string;
+}
+
+export type FrontmatterFilterOperator =
+  | 'equals'
+  | 'contains'
+  | 'regex'
+  | 'exists'
+  | 'before'
+  | 'after'
+  | 'gt'
+  | 'lt';
+
+export interface FrontmatterFilterRule {
+  id: string;
+  field: string;
+  operator: FrontmatterFilterOperator;
+  value: string;
+  exclude?: boolean;
 }
 
 export type SidebarIconName =
@@ -303,9 +323,11 @@ export interface SidebarItemConfig {
   excludePaths?: string;
   extensions?: string;
   searchFilter?: string;
+  pathRegex?: string;
   statusFilter?: 'all' | 'draft' | 'published';
   tagFilter?: string;
   formatFilter?: 'all' | 'yaml' | 'json' | 'toml';
+  frontmatterFilters?: FrontmatterFilterRule[];
 }
 
 export interface ConfigSchema {

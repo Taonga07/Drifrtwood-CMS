@@ -27,6 +27,8 @@ import {
   OrderedListOutlined,
   CommentOutlined,
   AppstoreAddOutlined,
+  CodeOutlined,
+  DatabaseOutlined,
   ArrowUpOutlined,
   ArrowDownOutlined,
   CopyOutlined,
@@ -40,11 +42,13 @@ export const LEXICAL_BLOCK_DRAG_MIME = 'application/x-driftwood-lexical-block';
 interface LexicalBlockGutterPluginProps {
   containerRef: React.RefObject<HTMLDivElement | null>;
   onOpenShortcodeModal: () => void;
+  onOpenDataModal?: () => void;
 }
 
 export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> = ({
   containerRef,
-  onOpenShortcodeModal
+  onOpenShortcodeModal,
+  onOpenDataModal
 }) => {
   const [editor] = useLexicalComposerContext();
   const { isDark } = useUserSettings();
@@ -54,8 +58,10 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
   const [dropLineTop, setDropLineTop] = useState<number | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isDragMenuOpen, setIsDragMenuOpen] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
   const gutterRef = useRef<HTMLDivElement>(null);
   const dropTargetRef = useRef<{ key: string; pos: 'before' | 'after' } | null>(null);
+  const lastPointerYRef = useRef<number | null>(null);
 
   const findTopLevelBlockAtPoint = useCallback(
     (clientY: number): { key: string; dom: HTMLElement } | null => {
@@ -87,62 +93,131 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
     [containerRef, editor]
   );
 
-  // Position gutter when target element changes
+  // Position gutter centered vertically on single-line blocks and aligned to top on tall blocks
   const updateGutterPosition = useCallback(
     (element: HTMLElement) => {
       if (!containerRef.current) return;
       const containerRect = containerRef.current.getBoundingClientRect();
       const elemRect = element.getBoundingClientRect();
-      const top = elemRect.top - containerRect.top + 2;
+      const offset = elemRect.height <= 36 ? Math.max(0, (elemRect.height - 22) / 2) : 4;
+      const top = elemRect.top - containerRect.top + offset;
       setGutterTop(top);
       setTargetElement(element);
     },
     [containerRef]
   );
 
-  // Track hover on top-level block elements
+  // Match only when pointer Y is directly within a top-level block's row (plus small margin between lines)
+  const findHoveredBlockByY = useCallback(
+    (clientY: number): { key: string; dom: HTMLElement } | null => {
+      const container = containerRef.current;
+      if (!container) return null;
+      let match: { key: string; dom: HTMLElement } | null = null;
+
+      editor.getEditorState().read(() => {
+        const root = $getRoot();
+        const children = root.getChildren();
+        for (const child of children) {
+          const key = child.getKey();
+          const dom = editor.getElementByKey(key);
+          if (!dom) continue;
+          const rect = dom.getBoundingClientRect();
+          if (clientY >= rect.top - 6 && clientY <= rect.bottom + 6) {
+            match = { key, dom };
+            break;
+          }
+        }
+      });
+
+      return match;
+    },
+    [containerRef, editor]
+  );
+
+  const hideGutter = useCallback(() => {
+    setIsHovered(false);
+    setTargetNodeKey(null);
+    setTargetElement(null);
+    setGutterTop(null);
+  }, []);
+
+  // Track hover across every top-level block (including new empty paragraphs) and hide when not hovered
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     const handleMouseMove = (e: MouseEvent) => {
+      lastPointerYRef.current = e.clientY;
       if (isMenuOpen || isDragMenuOpen) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      if (gutterRef.current && gutterRef.current.contains(target)) return;
-
-      const contentEditable = container.querySelector('[contenteditable="true"]');
-      if (!contentEditable) return;
-
-      let current: HTMLElement | null = target;
-      let topLevelBlock: HTMLElement | null = null;
-      while (current && current !== contentEditable) {
-        if (current.parentElement === contentEditable) {
-          topLevelBlock = current;
-          break;
-        }
-        current = current.parentElement;
+      if (gutterRef.current && gutterRef.current.contains(target)) {
+        setIsHovered(true);
+        return;
       }
 
-      if (topLevelBlock && topLevelBlock !== targetElement) {
-        editor.getEditorState().read(() => {
-          const root = $getRoot();
-          for (const child of root.getChildren()) {
-            const key = child.getKey();
-            const dom = editor.getElementByKey(key);
-            if (dom === topLevelBlock) {
-              setTargetNodeKey(key);
-              updateGutterPosition(topLevelBlock);
-              break;
-            }
-          }
-        });
+      const found = findHoveredBlockByY(e.clientY);
+      if (found) {
+        setIsHovered(true);
+        if (found.key !== targetNodeKey || found.dom !== targetElement) {
+          setTargetNodeKey(found.key);
+          updateGutterPosition(found.dom);
+        }
+      } else {
+        hideGutter();
       }
     };
 
+    const handleMouseLeave = () => {
+      lastPointerYRef.current = null;
+      if (isMenuOpen || isDragMenuOpen) return;
+      hideGutter();
+    };
+
     container.addEventListener('mousemove', handleMouseMove);
-    return () => container.removeEventListener('mousemove', handleMouseMove);
-  }, [editor, targetElement, isMenuOpen, isDragMenuOpen, updateGutterPosition, containerRef]);
+    container.addEventListener('mouseleave', handleMouseLeave);
+    return () => {
+      container.removeEventListener('mousemove', handleMouseMove);
+      container.removeEventListener('mouseleave', handleMouseLeave);
+    };
+  }, [
+    containerRef,
+    findHoveredBlockByY,
+    hideGutter,
+    isDragMenuOpen,
+    isMenuOpen,
+    targetElement,
+    targetNodeKey,
+    updateGutterPosition
+  ]);
+
+  // Keep gutter aligned after edits/new lines if still hovering
+  useEffect(() => {
+    let rafId = 0;
+    const syncPosition = () => {
+      if (!isHovered || isMenuOpen || isDragMenuOpen) return;
+      if (lastPointerYRef.current === null) return;
+      const found = findHoveredBlockByY(lastPointerYRef.current);
+      if (found) {
+        setTargetNodeKey(found.key);
+        updateGutterPosition(found.dom);
+      } else {
+        hideGutter();
+      }
+    };
+    const schedule = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(syncPosition);
+    };
+
+    const unregister = editor.registerUpdateListener(schedule);
+    window.addEventListener('resize', schedule);
+    return () => {
+      cancelAnimationFrame(rafId);
+      unregister();
+      window.removeEventListener('resize', schedule);
+    };
+  }, [editor, findHoveredBlockByY, hideGutter, isDragMenuOpen, isHovered, isMenuOpen, updateGutterPosition]);
 
   // Real drag-and-drop reordering for all top-level blocks (including shortcodes)
   useEffect(() => {
@@ -220,8 +295,8 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
     };
   }, [containerRef, editor, findTopLevelBlockAtPoint, updateGutterPosition]);
 
-  // Insert a block below the current target node
-  const insertBlockBelow = (type: string) => {
+  // Insert a block relative to the hovered block (replaces empty paragraph when picking a block type)
+  const insertBlockRelative = (type: string) => {
     editor.update(() => {
       const root = $getRoot();
       const targetNode = targetNodeKey ? $getNodeByKey(targetNodeKey) : null;
@@ -231,16 +306,31 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
       else if (type === 'h2') newNode = $createHeadingNode('h2');
       else if (type === 'h3') newNode = $createHeadingNode('h3');
       else if (type === 'quote') newNode = $createQuoteNode();
+      else if (type === 'code') newNode = $createCodeNode();
       else newNode = $createParagraphNode();
 
       if (targetNode) {
-        targetNode.insertAfter(newNode);
+        const isEmptyPara =
+          targetNode.getType() === 'paragraph' && targetNode.getTextContent().trim().length === 0;
+        if (isEmptyPara && type !== 'paragraph') {
+          targetNode.replace(newNode);
+        } else {
+          targetNode.insertAfter(newNode);
+        }
       } else {
         root.append(newNode);
       }
       (newNode as any).select?.();
     });
     setIsMenuOpen(false);
+  };
+
+  const selectTargetForInsert = () => {
+    if (!targetNodeKey) return;
+    editor.update(() => {
+      const target = $getNodeByKey(targetNodeKey);
+      (target as any)?.select?.();
+    });
   };
 
   const handleMoveUp = () => {
@@ -327,19 +417,25 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
       key: 'text',
       icon: <FontSizeOutlined />,
       label: 'Paragraph',
-      onClick: () => insertBlockBelow('paragraph')
+      onClick: () => insertBlockRelative('paragraph')
+    },
+    {
+      key: 'h1',
+      icon: <FontSizeOutlined className="font-bold" />,
+      label: 'Heading 1',
+      onClick: () => insertBlockRelative('h1')
     },
     {
       key: 'h2',
       icon: <FontSizeOutlined className="font-semibold" />,
       label: 'Heading 2',
-      onClick: () => insertBlockBelow('h2')
+      onClick: () => insertBlockRelative('h2')
     },
     {
       key: 'h3',
       icon: <FontSizeOutlined />,
       label: 'Heading 3',
-      onClick: () => insertBlockBelow('h3')
+      onClick: () => insertBlockRelative('h3')
     },
     { type: 'divider' },
     {
@@ -347,7 +443,7 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
       icon: <UnorderedListOutlined />,
       label: 'Bullet List',
       onClick: () => {
-        insertBlockBelow('paragraph');
+        insertBlockRelative('paragraph');
         editor.dispatchCommand(INSERT_UNORDERED_LIST_COMMAND, undefined);
       }
     },
@@ -356,7 +452,7 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
       icon: <OrderedListOutlined />,
       label: 'Numbered List',
       onClick: () => {
-        insertBlockBelow('paragraph');
+        insertBlockRelative('paragraph');
         editor.dispatchCommand(INSERT_ORDERED_LIST_COMMAND, undefined);
       }
     },
@@ -364,7 +460,13 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
       key: 'quote',
       icon: <CommentOutlined />,
       label: 'Quote',
-      onClick: () => insertBlockBelow('quote')
+      onClick: () => insertBlockRelative('quote')
+    },
+    {
+      key: 'code',
+      icon: <CodeOutlined />,
+      label: 'Code Block',
+      onClick: () => insertBlockRelative('code')
     },
     { type: 'divider' },
     {
@@ -372,10 +474,25 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
       icon: <AppstoreAddOutlined className="text-blue-500" />,
       label: 'Shortcode…',
       onClick: () => {
+        selectTargetForInsert();
         setIsMenuOpen(false);
         onOpenShortcodeModal();
       }
-    }
+    },
+    ...(onOpenDataModal
+      ? [
+          {
+            key: 'hugo-data',
+            icon: <DatabaseOutlined className="text-emerald-500" />,
+            label: 'Hugo Data…',
+            onClick: () => {
+              selectTargetForInsert();
+              setIsMenuOpen(false);
+              onOpenDataModal();
+            }
+          }
+        ]
+      : [])
   ];
 
   const dragMenuItems: MenuProps['items'] = [
@@ -439,7 +556,7 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
         />
       )}
 
-      {gutterTop !== null && targetNodeKey && (
+      {gutterTop !== null && targetNodeKey && (isHovered || isMenuOpen || isDragMenuOpen) && (
         <div
           ref={gutterRef}
           style={{
@@ -448,19 +565,23 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
             left: '8px',
             zIndex: 50
           }}
-          className="flex items-center gap-0.5 select-none opacity-65 hover:opacity-100 transition-opacity"
+          className="flex items-center gap-0.5 select-none opacity-80 hover:opacity-100 transition-opacity"
           contentEditable={false}
         >
           <Dropdown
             menu={{ items: plusMenuItems }}
             trigger={['click']}
             open={isMenuOpen}
-            onOpenChange={setIsMenuOpen}
+            onOpenChange={(open) => {
+              setIsMenuOpen(open);
+              if (!open && lastPointerYRef.current === null) hideGutter();
+            }}
             placement="bottomLeft"
           >
-            <Tooltip title="Add block below">
+            <Tooltip title="Add block">
               <button
                 type="button"
+                aria-label="Add block"
                 className={`w-5 h-5 flex items-center justify-center rounded transition-colors text-xs cursor-pointer border-none ${
                   isDark
                     ? 'text-slate-400 hover:text-slate-100 hover:bg-slate-700 bg-transparent'
@@ -476,7 +597,10 @@ export const LexicalBlockGutterPlugin: React.FC<LexicalBlockGutterPluginProps> =
             menu={{ items: dragMenuItems }}
             trigger={['click']}
             open={isDragMenuOpen}
-            onOpenChange={setIsDragMenuOpen}
+            onOpenChange={(open) => {
+              setIsDragMenuOpen(open);
+              if (!open && lastPointerYRef.current === null) hideGutter();
+            }}
             placement="bottomLeft"
           >
             <Tooltip title="Drag to reorder or click for options">

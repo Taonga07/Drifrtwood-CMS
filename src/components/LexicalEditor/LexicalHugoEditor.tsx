@@ -35,6 +35,7 @@ import {
 } from 'antd';
 import {
   CloudUploadOutlined,
+  DatabaseOutlined,
   SettingOutlined,
   CodeOutlined,
   RollbackOutlined,
@@ -45,7 +46,13 @@ import {
   FileTextOutlined
 } from '@ant-design/icons';
 
-import { HugoFile, HugoFrontmatter, HugoLayoutFile, SiteSchemaBundle } from '../../types';
+import {
+  HugoDataFile,
+  HugoFile,
+  HugoFrontmatter,
+  HugoLayoutFile,
+  SiteSchemaBundle
+} from '../../types';
 import { serializeHugoFile, parseHugoFile, calculateHugoReadingStats } from '../../services/hugoParser';
 import { schemaService } from '../../services/schemaService';
 import { layoutFileToShortcodeSchema } from '../../services/fileSchemaParser';
@@ -57,10 +64,12 @@ import { LexicalSchemaProvider, LexicalMediaEntry } from './LexicalSchemaContext
 import { ChangesDiffModal } from './ChangesDiffModal';
 import { FrontmatterDrawer } from './FrontmatterDrawer';
 import { HugoShortcodeModal } from './HugoShortcodeModal';
+import { HugoDataInsertModal } from './HugoDataInsertModal';
 import { useUserSettings } from '../../context/UserSettingsContext';
 
 interface LexicalHugoEditorProps {
   file: HugoFile;
+  initialEditorMode?: 'visual' | 'raw';
   branch: string;
   onSave: (path: string, rawContent: string, commitMsg: string) => Promise<void>;
   onCommit?: (path: string, rawContent: string, commitMsg: string) => Promise<void>;
@@ -76,6 +85,7 @@ interface LexicalHugoEditorProps {
   onSwitchBranch?: (branch: string) => void;
   schema?: SiteSchemaBundle;
   layoutFiles?: HugoLayoutFile[];
+  dataFiles?: HugoDataFile[];
 }
 
 // Inner plugin to initialize editor state from markdown string
@@ -121,6 +131,7 @@ function EditorRefPlugin({ editorRef }: { editorRef: React.MutableRefObject<Lexi
 
 export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
   file,
+  initialEditorMode,
   branch,
   onSave,
   onCommit,
@@ -135,7 +146,8 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
   repoName,
   onSwitchBranch,
   schema,
-  layoutFiles = []
+  layoutFiles = [],
+  dataFiles = []
 }) => {
   const realShortcodes = useMemo(
     () => layoutFiles.filter((f) => f.kind === 'shortcode').map(layoutFileToShortcodeSchema),
@@ -182,10 +194,12 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
   const [markdownBody, setMarkdownBody] = useState<string>(file.content);
   const [rawText, setRawText] = useState<string>(file.raw);
   const [rightPanel, setRightPanel] = useState<'none' | 'frontmatter' | 'changes'>('none');
-  const [editorMode, setEditorMode] = useState<'visual' | 'raw'>(() =>
-    settings.editorLayout === 'raw' ? 'raw' : 'visual'
-  );
+  const [editorMode, setEditorMode] = useState<'visual' | 'raw'>(() => {
+    if (initialEditorMode) return initialEditorMode;
+    return settings.editorLayout === 'raw' ? 'raw' : 'visual';
+  });
   const [shortcodeModalOpen, setShortcodeModalOpen] = useState<boolean>(false);
+  const [dataModalOpen, setDataModalOpen] = useState<boolean>(false);
 
   // Commit Modal & shared commit message
   const [commitModalOpen, setCommitModalOpen] = useState<boolean>(false);
@@ -193,8 +207,12 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
   useEffect(() => {
-    setEditorMode(settings.editorLayout === 'raw' ? 'raw' : 'visual');
-  }, [settings.editorLayout]);
+    if (initialEditorMode) {
+      setEditorMode(initialEditorMode);
+    } else {
+      setEditorMode(settings.editorLayout === 'raw' ? 'raw' : 'visual');
+    }
+  }, [settings.editorLayout, initialEditorMode, file.path]);
 
   const toggleRightPanel = (panel: 'frontmatter' | 'changes') => {
     setRightPanel((prev) => (prev === panel ? 'none' : panel));
@@ -307,7 +325,7 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
           }
         }
       });
-      message.info('Shortcode block inserted');
+      message.info('Block inserted');
     } else {
       // In raw mode, append
       handleRawChange(rawText + '\n' + snippet + '\n');
@@ -498,16 +516,27 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
             ]}
           />
 
-          {editorMode === 'visual' && (
-            <Tooltip title="Insert shortcode block">
-              <Button
-                size="small"
-                icon={<CodeOutlined />}
-                onClick={() => setShortcodeModalOpen(true)}
-              >
-                <span className="hidden lg:inline">Shortcode</span>
-              </Button>
-            </Tooltip>
+          {editorMode === 'visual' && settings.editorLayout !== 'classic' && (
+            <>
+              <Tooltip title="Insert shortcode block">
+                <Button
+                  size="small"
+                  icon={<CodeOutlined />}
+                  onClick={() => setShortcodeModalOpen(true)}
+                >
+                  <span className="hidden lg:inline">Shortcode</span>
+                </Button>
+              </Tooltip>
+              <Tooltip title="Insert Hugo data">
+                <Button
+                  size="small"
+                  icon={<DatabaseOutlined />}
+                  onClick={() => setDataModalOpen(true)}
+                >
+                  <span className="hidden lg:inline">Data</span>
+                </Button>
+              </Tooltip>
+            </>
           )}
 
           <Tooltip title={isLocallyModified ? 'Uncommitted changes — view diff' : 'View changes & history'}>
@@ -591,6 +620,7 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
           ) : (
             <LexicalSchemaProvider
               layoutFiles={layoutFiles}
+              dataFiles={dataFiles}
               availableMedia={availableMedia}
               currentFilePath={file.path}
               onResolveMediaUrl={onResolveMediaUrl}
@@ -600,6 +630,7 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
                 {settings.editorLayout === 'classic' ? (
                   <LexicalToolbar
                     onOpenShortcodeModal={() => setShortcodeModalOpen(true)}
+                    onOpenDataModal={() => setDataModalOpen(true)}
                     onOpenMediaPicker={() => {
                       if (onOpenMediaLibrary) {
                         onOpenMediaLibrary();
@@ -609,7 +640,7 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
                     }}
                   />
                 ) : (
-                  <LexicalFloatingToolbar onOpenShortcodeModal={() => setShortcodeModalOpen(true)} />
+                  <LexicalFloatingToolbar />
                 )}
 
                 <div className={`flex-1 min-h-0 overflow-y-auto pb-24 ${
@@ -656,6 +687,7 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
                       <LexicalBlockGutterPlugin
                         containerRef={notionCanvasRef}
                         onOpenShortcodeModal={() => setShortcodeModalOpen(true)}
+                        onOpenDataModal={() => setDataModalOpen(true)}
                       />
 
                       {/* Clean Page Title & Minimal Meta Row */}
@@ -693,15 +725,6 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
                               </span>
                             </>
                           )}
-
-                          <button
-                            type="button"
-                            onClick={() => toggleRightPanel('frontmatter')}
-                            className="text-xs text-slate-400 hover:text-blue-500 cursor-pointer ml-auto flex items-center gap-1 bg-transparent border-0"
-                          >
-                            <SettingOutlined />
-                            <span>Properties</span>
-                          </button>
                         </div>
                       </div>
 
@@ -813,6 +836,14 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
         onInsert={insertSnippetAtCursor}
         availableMedia={availableMedia}
         shortcodes={allowedShortcodes}
+      />
+
+      {/* Hugo Data Insert Modal */}
+      <HugoDataInsertModal
+        open={dataModalOpen}
+        dataFiles={dataFiles}
+        onClose={() => setDataModalOpen(false)}
+        onInsert={insertSnippetAtCursor}
       />
 
       {/* Commit Modal */}

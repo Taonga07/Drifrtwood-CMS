@@ -11,7 +11,8 @@ import {
   SiteSchemaBundle,
   HugoLayoutFile,
   SidebarItemConfig,
-  CommitFileChange
+  CommitFileChange,
+  TemplateSchema
 } from './types';
 import { RawFileEntry, getEffectiveSidebarItems } from './utils/sidebarConfig';
 import { GitHubService } from './services/github';
@@ -103,7 +104,9 @@ function AppContent() {
     'github_repo' | 'local_folder' | 'create_new' | undefined
   >(undefined);
   const [selectedFile, setSelectedFile] = useState<HugoFile | null>(null);
+  const [selectedFileMode, setSelectedFileMode] = useState<'visual' | 'raw'>('visual');
   const [editingDataFile, setEditingDataFile] = useState<HugoDataFile | null>(null);
+  const [dataEditorInitialMode, setDataEditorInitialMode] = useState<'visual' | 'raw'>('visual');
   const [siteSchema, setSiteSchema] = useState<SiteSchemaBundle>(() =>
     createDefaultSchema('hugo.toml')
   );
@@ -137,7 +140,7 @@ function AppContent() {
   const [newBranchInput, setNewBranchInput] = useState('');
   const [creatingBranch, setCreatingBranch] = useState(false);
 
-  const openSettingsModal = (tab = 'repo') => {
+  const openSettingsModal = (tab = 'credentials') => {
     setSettingsModalTab(tab);
     setSettingsModalOpen(true);
   };
@@ -767,7 +770,12 @@ function AppContent() {
     message.success(`Staged "${filePath}"`);
   };
 
-  const handleCreateFile = async (path: string, archetype = 'post', initialTitle?: string) => {
+  const handleCreateFile = async (
+    path: string,
+    archetype = 'post',
+    initialTitle?: string,
+    templateSchema?: TemplateSchema
+  ) => {
     const title = initialTitle || 'New Hugo Article';
     const matchedSchema =
       siteSchema.pages.find((p) => p.archetype === archetype) ||
@@ -777,6 +785,17 @@ function AppContent() {
       title,
       getCommitAuthor().name
     );
+    if (templateSchema) {
+      frontmatter.layout = templateSchema.name;
+      for (const field of templateSchema.fields || []) {
+        if (field.defaultValue !== undefined && field.defaultValue !== '') {
+          frontmatter[field.key] = field.defaultValue;
+        } else if (frontmatter[field.key] === undefined) {
+          frontmatter[field.key] =
+            field.type === 'boolean' ? false : field.type === 'list' ? [] : field.type === 'number' ? 0 : '';
+        }
+      }
+    }
     const body =
       archetype === 'post'
         ? '## Introduction\n\nStart writing your new Hugo article.\n'
@@ -784,6 +803,7 @@ function AppContent() {
     const raw = serializeHugoFile(frontmatter, body, 'yaml');
     const created = parseHugoFile(raw, path, `staged-${Date.now()}`);
     setFiles((prev) => upsertByPath(prev, created));
+    setSelectedFileMode('visual');
     setSelectedFile(created);
     message.success(`Staged new file "${path}"`);
   };
@@ -959,6 +979,129 @@ function AppContent() {
       return;
     }
     await handleSaveFile(norm, initialRaw, commitMsg);
+  };
+
+  const handleDeleteLayoutFile = async (filePath: string) => {
+    setLayoutFiles((prev) => prev.filter((f) => f.path !== filePath));
+    message.success(`Staged deletion of "${filePath}"`);
+  };
+
+  const handleDeleteRawEntry = async (entry: RawFileEntry) => {
+    if (entry.kind === 'config') {
+      message.warning('Hugo site config cannot be deleted directly.');
+      return;
+    }
+    if (entry.kind === 'layout') {
+      await handleDeleteLayoutFile(entry.path);
+      return;
+    }
+    if (entry.kind === 'data') {
+      await handleDeleteDataFile(entry.path, entry.sha, `delete: ${entry.path}`);
+      return;
+    }
+    setFiles((prev) => prev.filter((f) => f.path !== entry.path));
+    if (selectedFile?.path === entry.path) setSelectedFile(null);
+    message.success(`Staged deletion of "${entry.path}"`);
+  };
+
+  const handleRenameEntry = async (
+    oldPath: string,
+    newPath: string,
+    kind: 'page' | 'media' | 'data' | 'layout' | 'config' | 'content'
+  ) => {
+    const cleanOld = oldPath.replace(/^\/+/, '');
+    const cleanNew = newPath.replace(/^\/+/, '');
+    if (!cleanNew || cleanOld === cleanNew) return;
+
+    if (kind === 'config' || isHugoConfigPath(cleanOld, configPath)) {
+      setConfigPath(cleanNew);
+      message.success(`Renamed config to "${cleanNew}"`);
+      return;
+    }
+
+    if (kind === 'page' || kind === 'content') {
+      const target = files.find((f) => f.path === cleanOld);
+      if (!target) return;
+      const moved = parseHugoFile(target.raw, cleanNew, `staged-${Date.now()}`);
+      setFiles((prev) => upsertByPath(prev.filter((f) => f.path !== cleanOld), moved));
+      if (selectedFile?.path === cleanOld) setSelectedFile(moved);
+      message.success(`Moved "${cleanOld}" → "${cleanNew}"`);
+      return;
+    }
+
+    if (kind === 'data') {
+      const target = dataFiles.find((d) => d.path === cleanOld);
+      if (!target) return;
+      const moved = toDataFile(cleanNew, target.raw, `staged-data-${Date.now()}`);
+      setDataFiles((prev) => upsertByPath(prev.filter((d) => d.path !== cleanOld), moved));
+      if (editingDataFile?.path === cleanOld) setEditingDataFile(moved);
+      message.success(`Moved "${cleanOld}" → "${cleanNew}"`);
+      return;
+    }
+
+    if (kind === 'layout') {
+      const target = layoutFiles.find((l) => l.path === cleanOld);
+      if (!target) return;
+      const moved = buildLayoutFile(cleanNew, target.raw, `staged-layout-${Date.now()}`);
+      setLayoutFiles((prev) => upsertByPath(prev.filter((l) => l.path !== cleanOld), moved, true));
+      message.success(`Moved "${cleanOld}" → "${cleanNew}"`);
+      return;
+    }
+
+    if (kind === 'media') {
+      setMediaItems((prev) =>
+        prev.map((m) =>
+          m.path === cleanOld
+            ? { ...m, path: cleanNew, name: cleanNew.split('/').pop() || cleanNew }
+            : m
+        )
+      );
+      message.success(`Renamed "${cleanOld}" → "${cleanNew}"`);
+    }
+  };
+
+  const handleRenameFolder = async (oldPrefix: string, newPrefix: string) => {
+    const cleanOld = oldPrefix.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const cleanNew = newPrefix.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleanOld || !cleanNew || cleanOld === cleanNew) return;
+    const oldStart = `${cleanOld}/`;
+
+    const mapPath = (p: string) => (p.startsWith(oldStart) ? `${cleanNew}/${p.slice(oldStart.length)}` : p);
+
+    setFiles((prev) =>
+      prev.map((f) => (f.path.startsWith(oldStart) ? parseHugoFile(f.raw, mapPath(f.path), `staged-${Date.now()}`) : f))
+    );
+    setDataFiles((prev) =>
+      prev.map((d) => (d.path.startsWith(oldStart) ? toDataFile(mapPath(d.path), d.raw, `staged-data-${Date.now()}`) : d))
+    );
+    setLayoutFiles((prev) =>
+      prev.map((l) => (l.path.startsWith(oldStart) ? buildLayoutFile(mapPath(l.path), l.raw, `staged-layout-${Date.now()}`) : l))
+    );
+    setMediaItems((prev) =>
+      prev.map((m) => {
+        if (!m.path.startsWith(oldStart)) return m;
+        const np = mapPath(m.path);
+        return { ...m, path: np, name: np.split('/').pop() || np };
+      })
+    );
+    if (selectedFile?.path.startsWith(oldStart)) {
+      setSelectedFile(parseHugoFile(selectedFile.raw, mapPath(selectedFile.path), `staged-${Date.now()}`));
+    }
+    message.success(`Renamed folder "${cleanOld}" → "${cleanNew}"`);
+  };
+
+  const handleDeleteFolder = async (folderPrefix: string) => {
+    const clean = folderPrefix.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!clean) return;
+    const start = `${clean}/`;
+
+    setFiles((prev) => prev.filter((f) => !f.path.startsWith(start)));
+    setDataFiles((prev) => prev.filter((d) => !d.path.startsWith(start)));
+    setLayoutFiles((prev) => prev.filter((l) => !l.path.startsWith(start)));
+    setMediaItems((prev) => prev.filter((m) => !m.path.startsWith(start)));
+    if (selectedFile?.path.startsWith(start)) setSelectedFile(null);
+    if (editingDataFile?.path.startsWith(start)) setEditingDataFile(null);
+    message.success(`Staged deletion of folder "${clean}"`);
   };
 
   const handleDiscardLocalChanges = async (paths: string[]) => {
@@ -1315,6 +1458,7 @@ function AppContent() {
         <div style={{ flex: 1, minHeight: 0, width: '100%', overflow: 'hidden' }}>
           <LexicalHugoEditor
             file={selectedFile}
+            initialEditorMode={selectedFileMode}
             branch={auth.selectedBranch}
             onSave={handleSaveFile}
             onCommit={handleCommitSingleFile}
@@ -1387,6 +1531,7 @@ function AppContent() {
             onSwitchBranch={handleBranchChange}
             schema={siteSchema}
             layoutFiles={layoutFiles}
+            dataFiles={dataFiles}
           />
         </div>
       ) : (
@@ -1524,7 +1669,11 @@ function AppContent() {
                         layoutFiles={layoutFiles}
                         rawFiles={allRawEntries}
                         editingDataFile={editingDataFile}
-                        onSetEditingDataFile={setEditingDataFile}
+                        dataEditorInitialMode={dataEditorInitialMode}
+                        onSetEditingDataFile={(df, mode) => {
+                          setEditingDataFile(df);
+                          setDataEditorInitialMode(mode || 'visual');
+                        }}
                         configRaw={configRaw}
                         configPath={configPath}
                         currentBranch={auth.selectedBranch}
@@ -1533,7 +1682,10 @@ function AppContent() {
                         isDark={isDark}
                         loading={loading}
                         siteSchema={siteSchema}
-                        onSelectFile={setSelectedFile}
+                        onSelectFile={(file, mode) => {
+                          setSelectedFileMode(mode || 'visual');
+                          setSelectedFile(file);
+                        }}
                         onCreateFile={handleCreateFile}
                         onDeleteFile={handleDeleteFile}
                         onDuplicateFile={handleDuplicateFile}
@@ -1564,8 +1716,13 @@ function AppContent() {
                         onConfigSchemaChange={handleSchemaChange}
                         onResetConfigSchema={handleSchemaReset}
                         onSaveLayoutFile={handleSaveLayoutFile}
+                        onDeleteLayoutFile={handleDeleteLayoutFile}
                         onSaveRawEntry={handleSaveRawEntry}
+                        onDeleteRawEntry={handleDeleteRawEntry}
                         onCreateRawEntry={handleCreateRawEntry}
+                        onRenameEntry={handleRenameEntry}
+                        onRenameFolder={handleRenameFolder}
+                        onDeleteFolder={handleDeleteFolder}
                         onRefresh={refreshActiveRepo}
                       />
                     )}
@@ -1580,21 +1737,9 @@ function AppContent() {
         open={settingsModalOpen}
         onClose={() => setSettingsModalOpen(false)}
         defaultTab={settingsModalTab}
-        selectedRepo={auth.selectedRepo}
-        selectedBranch={auth.selectedBranch}
-        repos={repos}
-        branches={branches}
-        onSelectRepo={handleRepoChange}
-        onSelectBranch={handleBranchChange}
-        currentUser={auth.user}
         deviceCredentials={deviceCredentials}
         onCredentialsUpdated={handleCredentialsUpdated}
-        onOpenLinkAccounts={() => setLinkAccountsOpen(true)}
         onLogout={handleLogout}
-        configRaw={configRaw}
-        configPath={configPath}
-        onSaveConfig={handleSaveConfig}
-        loadingRepo={loading}
       />
 
       <Modal

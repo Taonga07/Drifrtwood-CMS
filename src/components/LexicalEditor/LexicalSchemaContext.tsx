@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { HugoLayoutFile } from '../../types';
+import { HugoDataFile, HugoLayoutFile } from '../../types';
 
 export interface LexicalMediaEntry {
   name: string;
@@ -10,6 +10,7 @@ export interface LexicalMediaEntry {
 
 interface LexicalSchemaContextValue {
   layoutFiles: HugoLayoutFile[];
+  dataFiles: HugoDataFile[];
   availableMedia: LexicalMediaEntry[];
   currentFilePath?: string;
   onResolveMediaUrl?: (item: LexicalMediaEntry) => Promise<string | null>;
@@ -18,11 +19,13 @@ interface LexicalSchemaContextValue {
 
 const LexicalSchemaContext = createContext<LexicalSchemaContextValue>({
   layoutFiles: [],
+  dataFiles: [],
   availableMedia: []
 });
 
 export const LexicalSchemaProvider: React.FC<{
   layoutFiles?: HugoLayoutFile[];
+  dataFiles?: HugoDataFile[];
   availableMedia?: LexicalMediaEntry[];
   currentFilePath?: string;
   onResolveMediaUrl?: (item: LexicalMediaEntry) => Promise<string | null>;
@@ -30,6 +33,7 @@ export const LexicalSchemaProvider: React.FC<{
   children: React.ReactNode;
 }> = ({
   layoutFiles = [],
+  dataFiles = [],
   availableMedia = [],
   currentFilePath,
   onResolveMediaUrl,
@@ -40,6 +44,7 @@ export const LexicalSchemaProvider: React.FC<{
     <LexicalSchemaContext.Provider
       value={{
         layoutFiles,
+        dataFiles,
         availableMedia,
         currentFilePath,
         onResolveMediaUrl,

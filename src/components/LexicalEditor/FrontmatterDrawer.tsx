@@ -21,6 +21,7 @@ import {
   SchemaFieldDef
 } from '../../types';
 import { useUserSettings } from '../../context/UserSettingsContext';
+import { getFieldValidationRules } from '../../utils/validation';
 
 interface FrontmatterDrawerProps {
   open: boolean;
@@ -67,7 +68,23 @@ export const FrontmatterDrawer: React.FC<FrontmatterDrawerProps> = ({
       : partials;
   }, [partials, pageSchema]);
 
+  const [selectedLayout, setSelectedLayout] = useState<string>(
+    frontmatter.layout || pageSchema?.defaultLayout || ''
+  );
+
+  useEffect(() => {
+    setSelectedLayout(frontmatter.layout || pageSchema?.defaultLayout || '');
+  }, [frontmatter.layout, pageSchema?.defaultLayout, open]);
+
+  const activeTemplateSchema = useMemo(
+    () => templates.find((t) => t.name === selectedLayout),
+    [templates, selectedLayout]
+  );
+
   const schemaFields = useMemo<SchemaFieldDef[]>(() => {
+    if (activeTemplateSchema && activeTemplateSchema.fields.length > 0) {
+      return activeTemplateSchema.fields;
+    }
     if (pageSchema && pageSchema.fields.length > 0) {
       return pageSchema.fields;
     }
@@ -84,7 +101,7 @@ export const FrontmatterDrawer: React.FC<FrontmatterDrawerProps> = ({
       { key: 'description', label: 'SEO Description', type: 'text' },
       { key: 'summary', label: 'Summary', type: 'text' }
     ];
-  }, [pageSchema]);
+  }, [activeTemplateSchema, pageSchema]);
 
   useEffect(() => {
     if (!open) return;
@@ -217,7 +234,14 @@ export const FrontmatterDrawer: React.FC<FrontmatterDrawerProps> = ({
                   </span>
                 }
                 valuePropName={field.type === 'boolean' ? 'checked' : 'value'}
-                rules={field.required ? [{ required: true, message: `${field.label} is required` }] : undefined}
+                rules={getFieldValidationRules(field)}
+                extra={
+                  field.pattern ? (
+                    <span className="text-[10px] font-mono text-slate-400">
+                      /{field.pattern}/
+                    </span>
+                  ) : undefined
+                }
               >
                 {renderFieldInput(field)}
               </Form.Item>
@@ -228,9 +252,18 @@ export const FrontmatterDrawer: React.FC<FrontmatterDrawerProps> = ({
 
       <Form.Item name="layout" label={<span className="text-xs font-medium">Layout template</span>}>
         {templateOptions.length > 0 ? (
-          <Select allowClear options={templateOptions} placeholder="Select template" />
+          <Select
+            allowClear
+            options={templateOptions}
+            placeholder="Select template"
+            onChange={(val) => setSelectedLayout(val || '')}
+          />
         ) : (
-          <Input placeholder="single, page, or custom" className="font-mono text-xs" />
+          <Input
+            placeholder="single, page, or custom"
+            className="font-mono text-xs"
+            onChange={(e) => setSelectedLayout(e.target.value)}
+          />
         )}
       </Form.Item>
 

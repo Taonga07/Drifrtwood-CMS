@@ -21,6 +21,7 @@ import {
   SidebarIconName,
   SidebarItemConfig
 } from '../types';
+import { compileSafeRegex, matchesSingleFilterRule } from './validation';
 
 export interface RawFileEntry {
   path: string;
@@ -195,6 +196,13 @@ function matchesCommonFilters(filePath: string, item: SidebarItemConfig): boolea
     return false;
   }
 
+  if (item.pathRegex && item.pathRegex.trim()) {
+    const re = compileSafeRegex(item.pathRegex.trim(), 'i');
+    if (re && !re.test(filePath)) {
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -203,6 +211,7 @@ export function filterPagesForSidebarItem(
   item: SidebarItemConfig
 ): HugoFile[] {
   const tagWanted = (item.tagFilter || '').trim().toLowerCase();
+  const fmRules = item.frontmatterFilters || [];
   return files.filter((file) => {
     if (!matchesCommonFilters(file.path, item)) return false;
 
@@ -214,6 +223,21 @@ export function filterPagesForSidebarItem(
         ? file.frontmatter.tags.map((t) => String(t).toLowerCase())
         : [];
       if (!tags.some((t) => t === tagWanted || t.includes(tagWanted))) return false;
+    }
+
+    if (fmRules.length > 0) {
+      const candidate = {
+        name: file.name,
+        path: file.path,
+        kind: 'page',
+        extension: file.name.split('.').pop(),
+        size: file.size,
+        frontmatter: file.frontmatter,
+        lastModified: file.lastModified
+      };
+      if (!fmRules.every((rule) => matchesSingleFilterRule(candidate, rule))) {
+        return false;
+      }
     }
 
     return true;

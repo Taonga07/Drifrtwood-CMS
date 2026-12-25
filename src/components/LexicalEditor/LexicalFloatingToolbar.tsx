@@ -12,20 +12,12 @@ import {
   BoldOutlined,
   ItalicOutlined,
   StrikethroughOutlined,
-  CodeOutlined,
-  LinkOutlined,
-  AppstoreAddOutlined
+  CodeOutlined
 } from '@ant-design/icons';
 import { Tooltip } from 'antd';
 import { useUserSettings } from '../../context/UserSettingsContext';
 
-interface LexicalFloatingToolbarProps {
-  onOpenShortcodeModal: () => void;
-}
-
-export const LexicalFloatingToolbar: React.FC<LexicalFloatingToolbarProps> = ({
-  onOpenShortcodeModal
-}) => {
+export const LexicalFloatingToolbar: React.FC = () => {
   const [editor] = useLexicalComposerContext();
   const { isDark } = useUserSettings();
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -195,21 +187,6 @@ export const LexicalFloatingToolbar: React.FC<LexicalFloatingToolbarProps> = ({
           className="px-1.5 py-1 rounded text-xs font-serif italic hover:bg-slate-200 dark:hover:bg-slate-700"
         >
           " "
-        </button>
-      </Tooltip>
-
-      <div className="w-[1px] h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
-
-      <Tooltip title="Insert Hugo Shortcode">
-        <button
-          type="button"
-          onClick={() => {
-            setPosition(null);
-            onOpenShortcodeModal();
-          }}
-          className="p-1.5 rounded text-xs text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/40"
-        >
-          <AppstoreAddOutlined />
         </button>
       </Tooltip>
     </div>

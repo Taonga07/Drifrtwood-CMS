@@ -106,15 +106,9 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         icon: <PlusOutlined />,
         label: 'New branch…',
         onClick: onOpenCreateBranch
-      },
-      {
-        key: 'branch-settings',
-        icon: <SettingOutlined />,
-        label: 'Branch settings…',
-        onClick: () => onOpenSettings('repo')
       }
     ],
-    [availableBranches, selectedBranch, selectedRepo, activeWebsite?.name, token, onSwitchBranch, onOpenCreateBranch, onOpenSettings]
+    [availableBranches, selectedBranch, selectedRepo, activeWebsite?.name, token, onSwitchBranch, onOpenCreateBranch]
   );
 
   const websiteMenuItems = useMemo<MenuProps['items']>(() => {

@@ -5,7 +5,8 @@ import {
   HugoLayoutFile,
   HugoMediaItem,
   SidebarItemConfig,
-  SiteSchemaBundle
+  SiteSchemaBundle,
+  TemplateSchema
 } from '../../types';
 import {
   RawFileEntry,
@@ -38,7 +39,8 @@ interface WorkspaceViewProps {
   layoutFiles: HugoLayoutFile[];
   rawFiles: RawFileEntry[];
   editingDataFile: HugoDataFile | null;
-  onSetEditingDataFile: (file: HugoDataFile | null) => void;
+  dataEditorInitialMode?: 'visual' | 'raw';
+  onSetEditingDataFile: (file: HugoDataFile | null, mode?: 'visual' | 'raw') => void;
   configRaw: string;
   configPath: string;
   currentBranch: string;
@@ -47,8 +49,13 @@ interface WorkspaceViewProps {
   isDark: boolean;
   loading: boolean;
   siteSchema: SiteSchemaBundle;
-  onSelectFile: (file: HugoFile) => void;
-  onCreateFile: (path: string, archetype?: string, initialTitle?: string) => Promise<void>;
+  onSelectFile: (file: HugoFile, mode?: 'visual' | 'raw') => void;
+  onCreateFile: (
+    path: string,
+    archetype?: string,
+    initialTitle?: string,
+    templateSchema?: TemplateSchema
+  ) => Promise<void>;
   onDeleteFile: (file: HugoFile) => Promise<void>;
   onDuplicateFile: (file: HugoFile) => Promise<void>;
   onMediaUpload: (filename: string, base64: string, commitMsg: string) => Promise<void>;
@@ -73,8 +80,17 @@ interface WorkspaceViewProps {
   onConfigSchemaChange: (next: SiteSchemaBundle) => void;
   onResetConfigSchema: () => void;
   onSaveLayoutFile: (filePath: string, rawContent: string, commitMsg: string) => Promise<void>;
+  onDeleteLayoutFile?: (filePath: string) => Promise<void>;
   onSaveRawEntry: (entry: RawFileEntry, nextRaw: string, commitMsg: string) => Promise<void>;
+  onDeleteRawEntry?: (entry: RawFileEntry) => Promise<void>;
   onCreateRawEntry: (filePath: string, initialRaw: string) => Promise<void>;
+  onRenameEntry?: (
+    oldPath: string,
+    newPath: string,
+    kind: 'page' | 'media' | 'data' | 'layout' | 'config' | 'content'
+  ) => Promise<void>;
+  onRenameFolder?: (oldPrefix: string, newPrefix: string) => Promise<void>;
+  onDeleteFolder?: (folderPrefix: string) => Promise<void>;
   onRefresh: () => void;
 }
 
@@ -91,6 +107,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   layoutFiles,
   rawFiles,
   editingDataFile,
+  dataEditorInitialMode,
   onSetEditingDataFile,
   configRaw,
   configPath,
@@ -115,8 +132,13 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   onConfigSchemaChange,
   onResetConfigSchema,
   onSaveLayoutFile,
+  onDeleteLayoutFile,
   onSaveRawEntry,
+  onDeleteRawEntry,
   onCreateRawEntry,
+  onRenameEntry,
+  onRenameFolder,
+  onDeleteFolder,
   onRefresh
 }) => {
   const sidebarItems = getEffectiveSidebarItems(siteSchema.config);
@@ -158,12 +180,17 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       return (
         <RawFilesView
           entries={filteredRaw}
+          allEntries={rawFiles}
           title={activeItem.label}
           basePath={activeItem.pathPrefix}
           icon={renderSidebarIcon(activeItem.icon)}
           isDark={isDark}
           onSaveEntry={onSaveRawEntry}
           onCreateEntry={onCreateRawEntry}
+          onRenameEntry={onRenameEntry}
+          onDeleteEntry={onDeleteRawEntry}
+          onRenameFolder={onRenameFolder}
+          onDeleteFolder={onDeleteFolder}
           onRefresh={onRefresh}
         />
       );
@@ -177,6 +204,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           activeBranch={currentBranch}
           siteSchema={siteSchema}
           initialSelectedPath={editingDataFile?.path}
+          initialTab={dataEditorInitialMode}
           titleOverride={activeItem.label}
           dataDirOverride={activeItem.pathPrefix || siteSchema.config.dataPath}
           onSchemaChange={onConfigSchemaChange}
@@ -199,8 +227,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       <UnifiedItemFinder
         scope={activeItem.kind}
         files={filteredFiles}
+        allFiles={files}
         mediaItems={filteredMedia}
+        allMediaItems={mediaItems}
         dataFiles={dataFilesWithConfig}
+        allDataFiles={dataFilesWithConfig}
+        layoutFiles={layoutFiles}
+        configRaw={configRaw}
+        configPath={configPath}
+        activeSidebarItem={activeItem}
         currentBranch={currentBranch}
         repoName={repoName}
         isDark={isDark}
@@ -217,10 +252,16 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         onResolveMediaUrl={onResolveMediaUrl}
         onSaveDataFile={handleSaveDataOrConfig}
         onDeleteDataFile={onDeleteDataFile}
+        onSaveLayoutFile={onSaveLayoutFile}
+        onDeleteLayoutFile={onDeleteLayoutFile}
+        onSaveConfig={onSaveConfig}
         onCreateFolder={onCreateFolder}
+        onRenameEntry={onRenameEntry}
+        onRenameFolder={onRenameFolder}
+        onDeleteFolder={onDeleteFolder}
         onRefresh={onRefresh}
-        onSelectDataFile={(df) => {
-          onSetEditingDataFile(df);
+        onSelectDataFile={(df, mode) => {
+          onSetEditingDataFile(df, mode);
           const firstData = sidebarItems.find((item) => item.visible !== false && item.kind === 'data');
           if (firstData && onSelectSidebarItem) onSelectSidebarItem(firstData);
           else onTabChange('data');

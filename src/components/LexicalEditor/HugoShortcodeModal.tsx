@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Modal, Form, Input, InputNumber, Switch, Select, Radio } from 'antd';
 import { ShortcodeSchema, SchemaFieldDef } from '../../types';
 import { schemaService } from '../../services/schemaService';
+import { getFieldValidationRules } from '../../utils/validation';
 
 interface HugoShortcodeModalProps {
   open: boolean;
@@ -152,7 +153,12 @@ export const HugoShortcodeModal: React.FC<HugoShortcodeModalProps> = ({
                 </span>
               }
               valuePropName={param.type === 'boolean' ? 'checked' : 'value'}
-              rules={param.required ? [{ required: true, message: `${param.label} is required` }] : undefined}
+              rules={getFieldValidationRules(param)}
+              extra={
+                param.pattern ? (
+                  <span className="text-[10px] font-mono text-slate-400">/{param.pattern}/</span>
+                ) : undefined
+              }
             >
               {renderParamInput(param)}
             </Form.Item>

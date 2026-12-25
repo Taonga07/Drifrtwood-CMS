@@ -20,8 +20,7 @@ import {
   CheckCircleOutlined,
   DeleteOutlined,
   EditOutlined,
-  MergeCellsOutlined,
-  PlusOutlined
+  MergeCellsOutlined
 } from '@ant-design/icons';
 import {
   BranchComparisonResult,
@@ -56,7 +55,6 @@ interface EditorialWorkflowBoardProps {
   files: HugoFile[];
   commitVersion: number;
   onSwitchBranch: (branchName: string) => Promise<void> | void;
-  onOpenNewBranch: () => void;
   onMergeToMain?: (headBranch: string, baseBranch: string, deleteAfterMerge?: boolean) => Promise<void>;
   onDeleteBranch?: (branchName: string) => Promise<void>;
   onSelectFile: (file: HugoFile) => void;
@@ -75,7 +73,6 @@ export const EditorialWorkflowBoard: React.FC<EditorialWorkflowBoardProps> = ({
   files,
   commitVersion,
   onSwitchBranch,
-  onOpenNewBranch,
   onMergeToMain,
   onDeleteBranch,
   onSelectFile,
@@ -192,13 +189,6 @@ export const EditorialWorkflowBoard: React.FC<EditorialWorkflowBoardProps> = ({
               : 'Local drafts ready to stage & publish'}
           </Text>
         </Flex>
-      }
-      extra={
-        isGitHub ? (
-          <Button size="small" type="primary" icon={<PlusOutlined />} onClick={onOpenNewBranch}>
-            New draft
-          </Button>
-        ) : undefined
       }
     >
       <Row gutter={[12, 12]} align="stretch">

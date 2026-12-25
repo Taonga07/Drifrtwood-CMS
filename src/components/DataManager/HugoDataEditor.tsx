@@ -56,6 +56,7 @@ interface HugoDataEditorProps {
   activeBranch: string;
   siteSchema?: SiteSchemaBundle;
   initialSelectedPath?: string;
+  initialTab?: 'visual' | 'raw';
   onSchemaChange?: (next: SiteSchemaBundle) => void;
   onOpenDataSchemas?: () => void;
   onSaveDataFile: (
@@ -83,6 +84,7 @@ export const HugoDataEditor: React.FC<HugoDataEditorProps> = ({
   activeBranch,
   siteSchema,
   initialSelectedPath,
+  initialTab,
   onOpenDataSchemas,
   onSaveDataFile,
   onDeleteDataFile,
@@ -100,7 +102,7 @@ export const HugoDataEditor: React.FC<HugoDataEditorProps> = ({
   const [selectedPath, setSelectedPath] = useState<string>(
     initialSelectedPath || dataFiles[0]?.path || ''
   );
-  const [activeTab, setActiveTab] = useState<'visual' | 'raw'>('visual');
+  const [activeTab, setActiveTab] = useState<'visual' | 'raw'>(initialTab || 'visual');
   const [searchTerm, setSearchTerm] = useState('');
   const [formatFilter, setFormatFilter] = useState<'all' | 'yaml' | 'json' | 'toml'>('all');
 
@@ -123,6 +125,12 @@ export const HugoDataEditor: React.FC<HugoDataEditorProps> = ({
       setSelectedPath(initialSelectedPath);
     }
   }, [initialSelectedPath]);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, initialSelectedPath]);
 
   useEffect(() => {
     if (dataFiles.length > 0) {

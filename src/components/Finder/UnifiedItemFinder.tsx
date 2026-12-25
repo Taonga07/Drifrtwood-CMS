@@ -1,107 +1,158 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Card,
-  Button,
-  Input,
-  Select,
-  Tag,
-  Space,
+  App,
   Badge,
-  Modal,
-  Form,
+  Breadcrumb,
+  Button,
   Dropdown,
+  Empty,
+  Flex,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Popover,
+  Segmented,
+  Select,
+  Space,
+  Switch,
+  Tag,
   Tooltip,
   Typography,
-  Popconfirm,
-  Breadcrumb,
   Upload,
-  Segmented,
-  Empty,
-  message,
-  Tabs,
-  Switch,
-  Divider,
-  Row,
-  Col
+  theme
 } from 'antd';
+import type { MenuProps } from 'antd';
 import {
-  FolderOutlined,
-  FolderAddOutlined,
-  FileAddOutlined,
-  CloudUploadOutlined,
-  SearchOutlined,
   AppstoreOutlined,
-  BarsOutlined,
-  EyeOutlined,
-  CopyOutlined,
-  DeleteOutlined,
-  EditOutlined,
-  FileMarkdownOutlined,
-  PictureOutlined,
-  DatabaseOutlined,
-  CodeOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  LinkOutlined,
-  ZoomInOutlined,
-  ZoomOutOutlined,
-  ReloadOutlined,
-  FileTextOutlined,
-  InboxOutlined,
-  HomeOutlined,
   ArrowLeftOutlined,
+  BarsOutlined,
+  CloudUploadOutlined,
+  CodeOutlined,
+  CopyOutlined,
+  DatabaseOutlined,
+  DeleteOutlined,
   DownloadOutlined,
-  BranchesOutlined
+  DragOutlined,
+  EditOutlined,
+  EyeOutlined,
+  FileAddOutlined,
+  FileMarkdownOutlined,
+  FileTextOutlined,
+  FilterOutlined,
+  FolderAddOutlined,
+  FolderOpenOutlined,
+  FolderOutlined,
+  GlobalOutlined,
+  HomeOutlined,
+  InboxOutlined,
+  LinkOutlined,
+  MoreOutlined,
+  PictureOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+  SearchOutlined,
+  ZoomInOutlined,
+  ZoomOutOutlined
 } from '@ant-design/icons';
-import { HugoFile, HugoMediaItem, HugoDataFile, SiteSchemaBundle } from '../../types';
-import { serializeHugoFile, parseHugoFile, calculateHugoReadingStats } from '../../services/hugoParser';
-import { inferDataFormat, serializeDataFileContent } from '../../services/dataParser';
+import {
+  FrontmatterFilterOperator,
+  FrontmatterFilterRule,
+  HugoDataFile,
+  HugoFile,
+  HugoLayoutFile,
+  HugoMediaItem,
+  SidebarItemConfig,
+  SiteSchemaBundle,
+  TemplateSchema
+} from '../../types';
+import {
+  compileSafeRegex,
+  countHiddenFilters,
+  downloadMediaAsset,
+  downloadTextFile,
+  isValidRegexPattern,
+  matchesSingleFilterRule
+} from '../../utils/validation';
+import { normalizePath as normPath, getParentDir, formatBytes } from '../../utils/path';
 
-const { Text, Paragraph, Title } = Typography;
+const { Text } = Typography;
 const { Dragger } = Upload;
 
 export type FinderScope = 'all' | 'pages' | 'media' | 'data';
-export type FinderViewMode = 'big-grid' | 'grid' | 'table';
+export type FinderViewMode = 'list' | 'grid';
 
 export interface UnifiedFinderItem {
   id: string;
   name: string;
   path: string;
   parentDir: string;
-  kind: 'page' | 'media' | 'data' | 'folder';
+  kind: 'page' | 'media' | 'data' | 'layout' | 'config' | 'folder';
   size?: number;
   lastModified?: string;
-  // Item specific data
+  folderCount?: number;
   pageItem?: HugoFile;
   mediaItem?: HugoMediaItem;
   dataItem?: HugoDataFile;
-  // Display properties
+  layoutItem?: HugoLayoutFile;
+  rawContent?: string;
   title?: string;
   previewUrl?: string;
   extension?: string;
   tags?: string[];
   isDraft?: boolean;
+  date?: string;
+  frontmatter?: Record<string, any>;
 }
 
 interface UnifiedItemFinderProps {
   scope?: FinderScope;
   files: HugoFile[];
+  allFiles?: HugoFile[];
   mediaItems: HugoMediaItem[];
+  allMediaItems?: HugoMediaItem[];
   dataFiles: HugoDataFile[];
+  allDataFiles?: HugoDataFile[];
+  layoutFiles?: HugoLayoutFile[];
+  configRaw?: string;
+  configPath?: string;
+  activeSidebarItem?: SidebarItemConfig | null;
   currentBranch: string;
   repoName?: string;
   isDark?: boolean;
-  onSelectFile: (file: HugoFile) => void;
-  onCreateFile: (path: string, archetype?: string, initialTitle?: string) => Promise<void>;
+  onSelectFile: (file: HugoFile, mode?: 'visual' | 'raw') => void;
+  onCreateFile: (
+    path: string,
+    archetype?: string,
+    initialTitle?: string,
+    templateSchema?: TemplateSchema
+  ) => Promise<void>;
   onDeleteFile: (file: HugoFile) => Promise<void>;
   onDuplicateFile?: (file: HugoFile) => Promise<void>;
   onMediaUpload: (filename: string, base64: string, commitMsg: string) => Promise<void>;
   onDeleteMedia?: (item: HugoMediaItem) => Promise<void>;
   onResolveMediaUrl?: (item: HugoMediaItem) => Promise<string | null>;
-  onSelectDataFile?: (file: HugoDataFile) => void;
-  onSaveDataFile?: (filePath: string, content: string, commitMsg: string, deploy: boolean, sha?: string) => Promise<void>;
+  onSelectDataFile?: (file: HugoDataFile, mode?: 'visual' | 'raw') => void;
+  onSaveDataFile?: (
+    filePath: string,
+    content: string,
+    commitMsg: string,
+    deploy: boolean,
+    sha?: string
+  ) => Promise<void>;
   onDeleteDataFile?: (filePath: string, sha: string, commitMsg: string) => Promise<void>;
+  onSaveLayoutFile?: (filePath: string, rawContent: string, commitMsg: string) => Promise<void>;
+  onDeleteLayoutFile?: (filePath: string) => Promise<void>;
+  onSaveConfig?: (filePath: string, rawContent: string, commitMsg: string) => Promise<void>;
   onCreateFolder?: (folderPath: string) => Promise<void>;
+  onRenameEntry?: (
+    oldPath: string,
+    newPath: string,
+    kind: 'page' | 'media' | 'data' | 'layout' | 'config'
+  ) => Promise<void>;
+  onRenameFolder?: (oldPrefix: string, newPrefix: string) => Promise<void>;
+  onDeleteFolder?: (folderPrefix: string) => Promise<void>;
   onRefresh?: () => void;
   schema?: SiteSchemaBundle;
   titleOverride?: string;
@@ -109,46 +160,46 @@ interface UnifiedItemFinderProps {
   iconOverride?: React.ReactNode;
 }
 
-const MediaPreviewImg: React.FC<{
+const OPERATOR_OPTIONS: { value: FrontmatterFilterOperator; label: string }[] = [
+  { value: 'equals', label: 'equals' },
+  { value: 'contains', label: 'contains' },
+  { value: 'regex', label: 'matches regex' },
+  { value: 'exists', label: 'exists' },
+  { value: 'before', label: 'before date' },
+  { value: 'after', label: 'after date' },
+  { value: 'gt', label: '>' },
+  { value: 'lt', label: '<' }
+];
+
+function formatShortDate(raw?: string): string {
+  if (!raw) return '';
+  return String(raw).slice(0, 10);
+}
+
+const CompactMediaThumb: React.FC<{
   src: string;
   alt: string;
   mediaItem?: HugoMediaItem;
   onResolveMediaUrl?: (item: HugoMediaItem) => Promise<string | null>;
-  className?: string;
-  style?: React.CSSProperties;
-  compact?: boolean;
-}> = ({ src, alt, mediaItem, onResolveMediaUrl, className, style, compact = false }) => {
+  size?: number;
+}> = ({ src, alt, mediaItem, onResolveMediaUrl, size = 28 }) => {
   const [activeSrc, setActiveSrc] = useState(src);
-  const [triedFallback, setTriedFallback] = useState(false);
+  const [tried, setTried] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setActiveSrc(src);
-    setTriedFallback(false);
+    setTried(false);
     setFailed(false);
   }, [src]);
 
-  const handleError = async () => {
-    if (!triedFallback && mediaItem && onResolveMediaUrl) {
-      setTriedFallback(true);
-      try {
-        const resolved = await onResolveMediaUrl(mediaItem);
-        if (resolved && resolved !== activeSrc) {
-          setActiveSrc(resolved);
-          return;
-        }
-      } catch {
-        // Fall through to unavailable state
-      }
-    }
-    setFailed(true);
-  };
-
   if (failed || !activeSrc) {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-400 p-2">
-        <PictureOutlined className={compact ? 'text-base' : 'text-2xl'} />
-        {!compact && <span className="text-[11px] text-center">Preview unavailable</span>}
+      <div
+        style={{ width: size, height: size }}
+        className="rounded flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-400 shrink-0"
+      >
+        <PictureOutlined style={{ fontSize: Math.max(12, size * 0.48) }} />
       </div>
     );
   }
@@ -157,10 +208,24 @@ const MediaPreviewImg: React.FC<{
     <img
       src={activeSrc}
       alt={alt}
-      className={className}
-      style={style}
       loading="lazy"
-      onError={handleError}
+      style={{ width: size, height: size }}
+      className="rounded object-cover shrink-0 bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70"
+      onError={async () => {
+        if (!tried && mediaItem && onResolveMediaUrl) {
+          setTried(true);
+          try {
+            const resolved = await onResolveMediaUrl(mediaItem);
+            if (resolved && resolved !== activeSrc) {
+              setActiveSrc(resolved);
+              return;
+            }
+          } catch {
+            // fall through
+          }
+        }
+        setFailed(true);
+      }}
     />
   );
 };
@@ -168,10 +233,16 @@ const MediaPreviewImg: React.FC<{
 export const UnifiedItemFinder: React.FC<UnifiedItemFinderProps> = ({
   scope = 'all',
   files,
+  allFiles,
   mediaItems,
+  allMediaItems,
   dataFiles,
+  allDataFiles,
+  layoutFiles = [],
+  configRaw = '',
+  configPath = 'hugo.toml',
+  activeSidebarItem,
   currentBranch,
-  repoName,
   isDark = false,
   onSelectFile,
   onCreateFile,
@@ -183,433 +254,677 @@ export const UnifiedItemFinder: React.FC<UnifiedItemFinderProps> = ({
   onSelectDataFile,
   onSaveDataFile,
   onDeleteDataFile,
+  onSaveLayoutFile,
+  onDeleteLayoutFile,
+  onSaveConfig,
   onCreateFolder,
+  onRenameEntry,
+  onRenameFolder,
+  onDeleteFolder,
   onRefresh,
   schema,
   titleOverride,
   pathPrefixOverride,
   iconOverride
 }) => {
-  const defaultMediaPath = (schema?.config.mediaPath || 'static/images').replace(/^\/+|\/+$/g, '');
-  const defaultContentPath = (schema?.config.contentPath || 'content').replace(/^\/+|\/+$/g, '');
-  const defaultDataPath = (schema?.config.dataPath || 'data').replace(/^\/+|\/+$/g, '');
-  const mediaEnabled = schema?.config.enableMediaPage ?? true;
-  const dataEnabled = schema?.config.enableDataPage ?? true;
-  const normalizedPrefix = (pathPrefixOverride || '').replace(/^\/+|\/+$/g, '');
-  const basePath = useMemo(() => {
+  const { message } = App.useApp();
+  const { token } = theme.useToken();
+
+  const defaultMediaPath = normPath(schema?.config.mediaPath || 'static/images');
+  const defaultContentPath = normPath(schema?.config.contentPath || 'content');
+  const defaultDataPath = normPath(schema?.config.dataPath || 'data');
+  const normalizedPrefix = normPath(pathPrefixOverride || '');
+  const hiddenFilterCount = useMemo(
+    () => countHiddenFilters(activeSidebarItem),
+    [activeSidebarItem]
+  );
+
+  // Bypass schema root folder & hidden filters to guarantee access to ALL files
+  const [showAllFiles, setShowAllFiles] = useState(false);
+
+  const effectiveBasePath = useMemo(() => {
+    if (showAllFiles) return '';
     if (normalizedPrefix) return normalizedPrefix;
     if (scope === 'pages') return defaultContentPath;
     if (scope === 'media') return defaultMediaPath;
     if (scope === 'data') return defaultDataPath;
     return '';
-  }, [normalizedPrefix, scope, defaultContentPath, defaultMediaPath, defaultDataPath]);
-  // Local state
-  const [activeScope, setActiveScope] = useState<FinderScope>(scope);
-  const [viewMode, setViewMode] = useState<FinderViewMode>(scope === 'media' ? 'big-grid' : 'big-grid');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [currentPath, setCurrentPath] = useState<string>(basePath);
-  const [selectedTag, setSelectedTag] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<string>('all'); // all, draft, published
+  }, [showAllFiles, normalizedPrefix, scope, defaultContentPath, defaultMediaPath, defaultDataPath]);
 
-  // Modals state
+  const [viewMode, setViewMode] = useState<FinderViewMode>('list');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchIsRegex, setSearchIsRegex] = useState(false);
+  const [currentPath, setCurrentPath] = useState<string>(effectiveBasePath);
+  const [filterRules, setFilterRules] = useState<FrontmatterFilterRule[]>([]);
+  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+
+  // Draft new filter row state
+  const [draftExclude, setDraftExclude] = useState(false);
+  const [draftField, setDraftField] = useState('draft');
+  const [draftOp, setDraftOp] = useState<FrontmatterFilterOperator>('equals');
+  const [draftValue, setDraftValue] = useState('true');
+
+  // Modals
   const [newFileModalOpen, setNewFileModalOpen] = useState(false);
   const [newFolderModalOpen, setNewFolderModalOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [inspectMediaItem, setInspectMediaItem] = useState<HugoMediaItem | null>(null);
-  const [inspectZoom, setInspectZoom] = useState<number>(1);
+  const [inspectZoom, setInspectZoom] = useState(1);
   const [uploadPendingFile, setUploadPendingFile] = useState<{ name: string; base64: string } | null>(null);
   const [uploadCommitMsg, setUploadCommitMsg] = useState('assets: upload new image asset');
   const [isUploading, setIsUploading] = useState(false);
 
-  // Forms
+  // Rename / Move modal
+  const [renameTarget, setRenameTarget] = useState<{
+    kind: 'file' | 'folder';
+    itemKind?: 'page' | 'media' | 'data' | 'layout' | 'config';
+    path: string;
+    name: string;
+    mode: 'rename' | 'move';
+  } | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renaming, setRenaming] = useState(false);
+
+  // Inline raw modal for layout / config / data files
+  const [rawModalItem, setRawModalItem] = useState<UnifiedFinderItem | null>(null);
+  const [rawModalText, setRawModalText] = useState('');
+  const [savingRawModal, setSavingRawModal] = useState(false);
+
   const [newFileForm] = Form.useForm();
   const [newFolderForm] = Form.useForm();
 
-  // Keep activeScope synced if prop changes
   useEffect(() => {
-    setActiveScope(scope);
-    setCurrentPath(basePath);
+    setShowAllFiles(false);
+    setCurrentPath(
+      normalizedPrefix ||
+        (scope === 'pages'
+          ? defaultContentPath
+          : scope === 'media'
+          ? defaultMediaPath
+          : scope === 'data'
+          ? defaultDataPath
+          : '')
+    );
     setSearchQuery('');
-    if (scope === 'media') {
-      setViewMode('big-grid');
-    }
-  }, [scope, basePath, titleOverride]);
+    setFilterRules([]);
+  }, [scope, normalizedPrefix, titleOverride, defaultContentPath, defaultMediaPath, defaultDataPath]);
 
-  // Extract all distinct virtual directories
+  const handleToggleShowAll = (next: boolean) => {
+    setShowAllFiles(next);
+    if (next) {
+      setCurrentPath('');
+    } else {
+      setCurrentPath(
+        normalizedPrefix ||
+          (scope === 'pages'
+            ? defaultContentPath
+            : scope === 'media'
+            ? defaultMediaPath
+            : scope === 'data'
+            ? defaultDataPath
+            : '')
+      );
+    }
+  };
+
+  // Source lists respecting Show All Files toggle
+  const sourceFiles = showAllFiles ? allFiles || files : files;
+  const sourceMedia = showAllFiles ? allMediaItems || mediaItems : mediaItems;
+  const sourceData = showAllFiles ? allDataFiles || dataFiles : dataFiles;
+  const sourceLayouts = showAllFiles ? layoutFiles : [];
+
+  // All virtual directories for Move modal dropdown
   const allDirectories = useMemo(() => {
-    const dirSet = new Set<string>();
-    // Default standard Hugo top-level directories
-    dirSet.add(defaultContentPath);
-    dirSet.add(`${defaultContentPath}/posts`);
-    dirSet.add(`${defaultContentPath}/pages`);
-    schema?.pages.forEach((p) => {
-      if (p.folder) dirSet.add(p.folder.replace(/^\/+|\/+$/g, ''));
-    });
-    if (mediaEnabled) {
-      dirSet.add(defaultMediaPath.split('/')[0] || 'static');
-      dirSet.add(defaultMediaPath);
-      dirSet.add('assets');
-    }
-    if (dataEnabled) {
-      dirSet.add(defaultDataPath);
-    }
+    const dirSet = new Set<string>(['']);
+    const pushParents = (p: string) => {
+      const parts = normPath(p).split('/');
+      parts.pop();
+      let acc = '';
+      for (const seg of parts) {
+        acc = acc ? `${acc}/${seg}` : seg;
+        dirSet.add(acc);
+      }
+    };
+    if (defaultContentPath) dirSet.add(defaultContentPath);
+    if (defaultMediaPath) dirSet.add(defaultMediaPath);
+    if (defaultDataPath) dirSet.add(defaultDataPath);
+    (allFiles || files).forEach((f) => pushParents(f.path));
+    (allMediaItems || mediaItems).forEach((m) => pushParents(m.path));
+    (allDataFiles || dataFiles).forEach((d) => pushParents(d.path));
+    layoutFiles.forEach((l) => pushParents(l.path));
+    return Array.from(dirSet).sort((a, b) => a.localeCompare(b));
+  }, [allFiles, files, allMediaItems, mediaItems, allDataFiles, dataFiles, layoutFiles, defaultContentPath, defaultMediaPath, defaultDataPath]);
 
-    files.forEach(f => {
-      const parts = f.path.split('/');
-      if (parts.length > 1) {
-        let acc = '';
-        for (let i = 0; i < parts.length - 1; i++) {
-          acc = acc ? `${acc}/${parts[i]}` : parts[i];
-          dirSet.add(acc);
-        }
+  // All frontmatter fields discovered across pages for filtering
+  const availableFilterFields = useMemo(() => {
+    const fmKeys = new Set<string>([
+      'draft',
+      'date',
+      'created',
+      'lastmod',
+      'title',
+      'author',
+      'tags',
+      'categories',
+      'layout',
+      'type',
+      'slug',
+      'weight',
+      'description'
+    ]);
+    (allFiles || files).forEach((f) => {
+      if (f.frontmatter && typeof f.frontmatter === 'object') {
+        Object.keys(f.frontmatter).forEach((k) => fmKeys.add(k));
       }
     });
-
-    mediaItems.forEach(m => {
-      const parts = m.path.split('/');
-      if (parts.length > 1) {
-        let acc = '';
-        for (let i = 0; i < parts.length - 1; i++) {
-          acc = acc ? `${acc}/${parts[i]}` : parts[i];
-          dirSet.add(acc);
-        }
+    const metaFields = ['path', 'name', 'kind', 'extension', 'size'];
+    return [
+      {
+        label: 'Frontmatter',
+        options: Array.from(fmKeys)
+          .sort()
+          .map((k) => ({ label: k, value: k }))
+      },
+      {
+        label: 'File info',
+        options: metaFields.map((k) => ({ label: k, value: k }))
       }
-    });
+    ];
+  }, [allFiles, files]);
 
-    dataFiles.forEach(d => {
-      const parts = d.path.split('/');
-      if (parts.length > 1) {
-        let acc = '';
-        for (let i = 0; i < parts.length - 1; i++) {
-          acc = acc ? `${acc}/${parts[i]}` : parts[i];
-          dirSet.add(acc);
-        }
-      }
-    });
-
-    return Array.from(dirSet);
-  }, [files, mediaItems, dataFiles]);
-
-  // Transform all items into unified format
+  // Transform items into unified list
   const allUnifiedItems = useMemo<UnifiedFinderItem[]>(() => {
     const items: UnifiedFinderItem[] = [];
+    const includePages = showAllFiles || scope === 'all' || scope === 'pages';
+    const includeMedia = showAllFiles || scope === 'all' || scope === 'media';
+    const includeData = showAllFiles || scope === 'all' || scope === 'data';
 
-    // 1. Pages / Content
-    files.forEach(f => {
-      const pathParts = f.path.split('/');
-      const parentDir = pathParts.length > 1 ? pathParts.slice(0, -1).join('/') : '';
-      const name = pathParts[pathParts.length - 1];
-
-      items.push({
-        id: `page-${f.path}`,
-        name,
-        path: f.path,
-        parentDir,
-        kind: 'page',
-        size: f.size,
-        lastModified: f.lastModified,
-        pageItem: f,
-        title: f.frontmatter?.title || name,
-        extension: name.split('.').pop() || 'md',
-        tags: Array.isArray(f.frontmatter?.tags) ? f.frontmatter.tags : [],
-        isDraft: Boolean(f.frontmatter?.draft),
-        previewUrl: f.frontmatter?.image
+    if (includePages) {
+      sourceFiles.forEach((f) => {
+        const clean = normPath(f.path);
+        const name = clean.split('/').pop() || clean;
+        items.push({
+          id: `page:${clean}`,
+          name,
+          path: clean,
+          parentDir: getParentDir(clean),
+          kind: 'page',
+          size: f.size,
+          lastModified: f.lastModified,
+          pageItem: f,
+          rawContent: f.raw,
+          title: f.frontmatter?.title || name,
+          extension: name.split('.').pop()?.toLowerCase() || 'md',
+          tags: Array.isArray(f.frontmatter?.tags) ? f.frontmatter.tags.map(String) : [],
+          isDraft: Boolean(f.frontmatter?.draft),
+          date: formatShortDate(f.frontmatter?.date || f.lastModified),
+          frontmatter: f.frontmatter || {}
+        });
       });
-    });
+    }
 
-    // 2. Media Items
-    mediaItems.forEach(m => {
-      const pathParts = m.path.split('/');
-      const parentDir = pathParts.length > 1 ? pathParts.slice(0, -1).join('/') : '';
-      const name = pathParts[pathParts.length - 1];
-      const ext = name.split('.').pop()?.toLowerCase() || 'img';
-
-      items.push({
-        id: `media-${m.path}`,
-        name,
-        path: m.path,
-        parentDir,
-        kind: 'media',
-        size: m.size,
-        mediaItem: m,
-        title: m.name,
-        previewUrl: m.url,
-        extension: ext
+    if (includeMedia) {
+      sourceMedia.forEach((m) => {
+        const clean = normPath(m.path);
+        const name = clean.split('/').pop() || clean;
+        items.push({
+          id: `media:${clean}`,
+          name,
+          path: clean,
+          parentDir: getParentDir(clean),
+          kind: 'media',
+          size: m.size,
+          mediaItem: m,
+          title: m.name,
+          previewUrl: m.url,
+          extension: name.split('.').pop()?.toLowerCase() || 'img'
+        });
       });
-    });
+    }
 
-    // 3. Data Files
-    dataFiles.forEach(d => {
-      const pathParts = d.path.split('/');
-      const parentDir = pathParts.length > 1 ? pathParts.slice(0, -1).join('/') : '';
-      const name = pathParts[pathParts.length - 1];
-
-      items.push({
-        id: `data-${d.path}`,
-        name,
-        path: d.path,
-        parentDir,
-        kind: 'data',
-        size: d.size,
-        lastModified: d.lastModified,
-        dataItem: d,
-        title: d.name,
-        extension: d.format
+    if (includeData) {
+      sourceData.forEach((d) => {
+        const clean = normPath(d.path);
+        const name = clean.split('/').pop() || clean;
+        items.push({
+          id: `data:${clean}`,
+          name,
+          path: clean,
+          parentDir: getParentDir(clean),
+          kind: 'data',
+          size: d.size,
+          lastModified: d.lastModified,
+          dataItem: d,
+          rawContent: d.raw,
+          title: d.name,
+          extension: d.format,
+          date: formatShortDate(d.lastModified)
+        });
       });
-    });
+    }
+
+    if (showAllFiles) {
+      sourceLayouts.forEach((l) => {
+        const clean = normPath(l.path);
+        const name = clean.split('/').pop() || clean;
+        items.push({
+          id: `layout:${clean}`,
+          name,
+          path: clean,
+          parentDir: getParentDir(clean),
+          kind: 'layout',
+          size: l.size,
+          layoutItem: l,
+          rawContent: l.raw,
+          title: l.schema?.label || name,
+          extension: name.split('.').pop()?.toLowerCase() || 'html'
+        });
+      });
+      if (configPath) {
+        const clean = normPath(configPath);
+        const name = clean.split('/').pop() || clean;
+        if (!items.some((i) => i.path.toLowerCase() === clean.toLowerCase())) {
+          items.push({
+            id: `config:${clean}`,
+            name,
+            path: clean,
+            parentDir: getParentDir(clean),
+            kind: 'config',
+            size: configRaw.length,
+            rawContent: configRaw,
+            title: name,
+            extension: name.split('.').pop()?.toLowerCase() || 'toml'
+          });
+        }
+      }
+    }
 
     return items;
-  }, [files, mediaItems, dataFiles]);
+  }, [showAllFiles, scope, sourceFiles, sourceMedia, sourceData, sourceLayouts, configPath, configRaw]);
 
-  const scopedItems = useMemo(() => {
+  const searchRegexValid = useMemo(
+    () => !searchIsRegex || isValidRegexPattern(searchQuery),
+    [searchIsRegex, searchQuery]
+  );
+
+  // Apply search (plain or regex) + frontmatter multi-filters
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim();
+    const compiledSearch = q && searchIsRegex ? compileSafeRegex(q, 'i') : null;
+
     return allUnifiedItems.filter((item) => {
-      if (activeScope === 'pages' && item.kind !== 'page') return false;
-      if (activeScope === 'media' && item.kind !== 'media') return false;
-      if (activeScope === 'data' && item.kind !== 'data') return false;
-      if (item.kind === 'page' && statusFilter !== 'all') {
-        if (statusFilter === 'draft' && !item.isDraft) return false;
-        if (statusFilter === 'published' && item.isDraft) return false;
+      if (q) {
+        if (searchIsRegex) {
+          if (compiledSearch) {
+            const hay = `${item.path} ${item.title || ''} ${(item.tags || []).join(' ')}`;
+            if (!compiledSearch.test(hay)) return false;
+          }
+        } else {
+          const lower = q.toLowerCase();
+          const match =
+            item.name.toLowerCase().includes(lower) ||
+            item.path.toLowerCase().includes(lower) ||
+            (item.title || '').toLowerCase().includes(lower) ||
+            (item.tags || []).some((t) => t.toLowerCase().includes(lower));
+          if (!match) return false;
+        }
       }
-      if (selectedTag !== 'all' && item.tags && !item.tags.includes(selectedTag)) {
-        return false;
+
+      if (filterRules.length > 0) {
+        if (!filterRules.every((rule) => matchesSingleFilterRule(item, rule))) {
+          return false;
+        }
       }
+
       return true;
     });
-  }, [allUnifiedItems, activeScope, statusFilter, selectedTag]);
+  }, [allUnifiedItems, searchQuery, searchIsRegex, filterRules]);
 
-  // Current directory subfolders with recursive item counts, sorted alphabetically
-  const currentSubfolders = useMemo<{ name: string; count: number }[]>(() => {
-    if (searchQuery) return [];
+  const isFlatMode = Boolean(searchQuery.trim() || filterRules.length > 0);
+
+  // Combined list with folders RIGHT NEXT TO files!
+  const entriesInView = useMemo<UnifiedFinderItem[]>(() => {
+    if (isFlatMode) {
+      return [...filteredItems].sort((a, b) => a.path.localeCompare(b.path));
+    }
+
     const folderCounts = new Map<string, number>();
+    const directFiles: UnifiedFinderItem[] = [];
+    const cur = normPath(currentPath);
 
-    scopedItems.forEach((item) => {
-      if (!item.parentDir) return;
-      if (!currentPath) {
-        const topLevel = item.parentDir.split('/')[0];
-        if (topLevel) folderCounts.set(topLevel, (folderCounts.get(topLevel) || 0) + 1);
-      } else if (item.parentDir.startsWith(`${currentPath}/`)) {
-        const remainder = item.parentDir.slice(currentPath.length + 1);
-        const nextSegment = remainder.split('/')[0];
-        if (nextSegment) folderCounts.set(nextSegment, (folderCounts.get(nextSegment) || 0) + 1);
+    for (const item of filteredItems) {
+      const parent = normPath(item.parentDir);
+      if (parent === cur) {
+        directFiles.push(item);
+        continue;
       }
-    });
-
-    return Array.from(folderCounts.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [scopedItems, currentPath, searchQuery]);
-
-  // Filtered items directly inside current folder (or recursive when searching)
-  const visibleItems = useMemo(() => {
-    const filtered = scopedItems.filter((item) => {
-      if (searchQuery) {
-        const query = searchQuery.toLowerCase();
-        const matchesName = item.name.toLowerCase().includes(query);
-        const matchesPath = item.path.toLowerCase().includes(query);
-        const matchesTitle = item.title ? item.title.toLowerCase().includes(query) : false;
-        const matchesTag = item.tags ? item.tags.some((t) => t.toLowerCase().includes(query)) : false;
-        return matchesName || matchesPath || matchesTitle || matchesTag;
+      if (!cur) {
+        if (parent) {
+          const top = parent.split('/')[0];
+          folderCounts.set(top, (folderCounts.get(top) || 0) + 1);
+        }
+      } else if (parent.startsWith(`${cur}/`)) {
+        const rest = parent.slice(cur.length + 1);
+        const nextSeg = rest.split('/')[0];
+        if (nextSeg) {
+          const full = `${cur}/${nextSeg}`;
+          folderCounts.set(full, (folderCounts.get(full) || 0) + 1);
+        }
       }
+    }
 
-      if (currentPath) {
-        return item.parentDir === currentPath;
-      }
-      return item.parentDir === '';
-    });
+    const folderEntries: UnifiedFinderItem[] = Array.from(folderCounts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([fullPath, count]) => ({
+        id: `folder:${fullPath}`,
+        name: fullPath.split('/').pop() || fullPath,
+        path: fullPath,
+        parentDir: cur,
+        kind: 'folder',
+        folderCount: count,
+        title: fullPath.split('/').pop() || fullPath
+      }));
 
-    return filtered.sort((a, b) => {
-      if (searchQuery) {
-        const pathCmp = a.path.localeCompare(b.path);
-        if (pathCmp !== 0) return pathCmp;
-      }
-      return (a.title || a.name).localeCompare(b.title || b.name);
-    });
-  }, [scopedItems, searchQuery, currentPath]);
+    directFiles.sort((a, b) => a.name.localeCompare(b.name));
+    return [...folderEntries, ...directFiles];
+  }, [filteredItems, isFlatMode, currentPath]);
 
-  // Distinct tags across pages
-  const availableTags = useMemo(() => {
-    const set = new Set<string>();
-    files.forEach(f => {
-      if (Array.isArray(f.frontmatter?.tags)) {
-        f.frontmatter.tags.forEach(t => set.add(t));
-      }
-    });
-    return Array.from(set);
-  }, [files]);
-
-  // Counts
-  const counts = useMemo(() => {
-    const pagesCount = files.length;
-    const mediaCount = mediaItems.length;
-    const dataCount = dataFiles.length;
-    const allCount = pagesCount + mediaCount + dataCount;
-    return { allCount, pagesCount, mediaCount, dataCount };
-  }, [files.length, mediaItems.length, dataFiles.length]);
-
-  // Helper to format bytes
-  const formatBytes = (bytes?: number) => {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-  };
-
-  // Copy helper
-  const copyText = (text: string, label: string) => {
-    navigator.clipboard.writeText(text);
-    message.success(`Copied ${label} to clipboard!`);
-  };
-
-  // Handle Breadcrumb navigation (rooted at basePath for scoped views)
   const breadcrumbs = useMemo(() => {
-    if (!basePath) {
+    if (!effectiveBasePath) {
       const list: { label: string; path: string }[] = [{ label: 'Root', path: '' }];
       if (!currentPath) return list;
-      let accum = '';
-      currentPath.split('/').forEach((seg) => {
-        accum = accum ? `${accum}/${seg}` : seg;
-        list.push({ label: seg, path: accum });
-      });
+      let acc = '';
+      normPath(currentPath)
+        .split('/')
+        .filter(Boolean)
+        .forEach((seg) => {
+          acc = acc ? `${acc}/${seg}` : seg;
+          list.push({ label: seg, path: acc });
+        });
       return list;
     }
 
-    const list: { label: string; path: string }[] = [{ label: basePath, path: basePath }];
-    if (currentPath && currentPath.startsWith(`${basePath}/`)) {
-      const remainder = currentPath.slice(basePath.length + 1);
-      let accum = basePath;
-      remainder.split('/').forEach((seg) => {
-        accum = `${accum}/${seg}`;
-        list.push({ label: seg, path: accum });
-      });
+    const base = normPath(effectiveBasePath);
+    const list: { label: string; path: string }[] = [{ label: base, path: base }];
+    const cur = normPath(currentPath);
+    if (cur && cur.startsWith(`${base}/`)) {
+      let acc = base;
+      cur
+        .slice(base.length + 1)
+        .split('/')
+        .filter(Boolean)
+        .forEach((seg) => {
+          acc = `${acc}/${seg}`;
+          list.push({ label: seg, path: acc });
+        });
     }
     return list;
-  }, [currentPath, basePath]);
+  }, [currentPath, effectiveBasePath]);
 
-  // Handler to navigate into a subfolder
-  const handleEnterFolder = (subfolderName: string) => {
-    const newPath = currentPath ? `${currentPath}/${subfolderName}` : subfolderName;
-    setCurrentPath(newPath);
+  const canGoUp = normPath(currentPath) !== normPath(effectiveBasePath) && Boolean(currentPath);
+
+  const handleGoUp = () => {
+    if (!canGoUp) return;
+    const parent = getParentDir(currentPath);
+    const base = normPath(effectiveBasePath);
+    setCurrentPath(base && !parent.startsWith(base) ? base : parent);
   };
 
-  // Handler for New File creation
+  // Actions
+  const openGui = (item: UnifiedFinderItem) => {
+    if (item.kind === 'folder') {
+      setCurrentPath(item.path);
+    } else if (item.kind === 'page' && item.pageItem) {
+      onSelectFile(item.pageItem, 'visual');
+    } else if (item.kind === 'media' && item.mediaItem) {
+      setInspectZoom(1);
+      setInspectMediaItem(item.mediaItem);
+    } else if (item.kind === 'data' && item.dataItem && onSelectDataFile) {
+      onSelectDataFile(item.dataItem, 'visual');
+    } else if (item.kind === 'layout' || item.kind === 'config') {
+      setRawModalItem(item);
+      setRawModalText(item.rawContent || '');
+    }
+  };
+
+  const openRaw = (item: UnifiedFinderItem) => {
+    if (item.kind === 'page' && item.pageItem) {
+      onSelectFile(item.pageItem, 'raw');
+    } else if (item.kind === 'data' && item.dataItem && onSelectDataFile) {
+      onSelectDataFile(item.dataItem, 'raw');
+    } else if (item.rawContent !== undefined) {
+      setRawModalItem(item);
+      setRawModalText(item.rawContent);
+    }
+  };
+
+  const handleDownload = async (item: UnifiedFinderItem) => {
+    if (item.kind === 'media' && item.mediaItem) {
+      await downloadMediaAsset(item.name, item.mediaItem.url);
+      message.success(`Downloaded ${item.name}`);
+      return;
+    }
+    const content = item.rawContent ?? item.pageItem?.raw ?? item.dataItem?.raw ?? '';
+    const mime =
+      item.extension === 'json'
+        ? 'application/json'
+        : item.extension === 'md'
+        ? 'text/markdown'
+        : item.extension === 'html'
+        ? 'text/html'
+        : 'text/plain;charset=utf-8';
+    downloadTextFile(item.name, content, mime);
+    message.success(`Downloaded ${item.name}`);
+  };
+
+  const handleDelete = async (item: UnifiedFinderItem) => {
+    try {
+      if (item.kind === 'folder' && onDeleteFolder) {
+        await onDeleteFolder(item.path);
+      } else if (item.kind === 'page' && item.pageItem) {
+        await onDeleteFile(item.pageItem);
+      } else if (item.kind === 'media' && item.mediaItem && onDeleteMedia) {
+        await onDeleteMedia(item.mediaItem);
+      } else if (item.kind === 'data' && item.dataItem && onDeleteDataFile) {
+        await onDeleteDataFile(item.path, item.dataItem.sha, `delete(data): remove ${item.path}`);
+      } else if (item.kind === 'layout' && onDeleteLayoutFile) {
+        await onDeleteLayoutFile(item.path);
+      }
+    } catch (err: any) {
+      message.error(`Delete failed: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  const openRenameModal = (item: UnifiedFinderItem, mode: 'rename' | 'move') => {
+    if (item.kind === 'folder') {
+      setRenameTarget({ kind: 'folder', path: item.path, name: item.name, mode });
+      setRenameValue(mode === 'rename' ? item.name : getParentDir(item.path));
+    } else if (item.kind !== 'config') {
+      setRenameTarget({
+        kind: 'file',
+        itemKind: item.kind as any,
+        path: item.path,
+        name: item.name,
+        mode
+      });
+      setRenameValue(mode === 'rename' ? item.name : item.parentDir);
+    }
+  };
+
+  const handleConfirmRenameOrMove = async () => {
+    if (!renameTarget) return;
+    const raw = renameValue.trim();
+    if (renameTarget.mode === 'rename' && !raw) {
+      message.warning('Enter a new name.');
+      return;
+    }
+
+    setRenaming(true);
+    try {
+      if (renameTarget.kind === 'folder') {
+        const cleanVal = normPath(raw).replace(/^\/+|\/+$/g, '');
+        const newPrefix =
+          renameTarget.mode === 'rename'
+            ? [getParentDir(renameTarget.path), cleanVal].filter(Boolean).join('/')
+            : [cleanVal, renameTarget.name].filter(Boolean).join('/');
+        if (!newPrefix || newPrefix === renameTarget.path) {
+          setRenameTarget(null);
+          return;
+        }
+        if (onRenameFolder) {
+          await onRenameFolder(renameTarget.path, newPrefix);
+          if (currentPath === renameTarget.path || currentPath.startsWith(`${renameTarget.path}/`)) {
+            setCurrentPath(currentPath.replace(renameTarget.path, newPrefix));
+          }
+          message.success(
+            renameTarget.mode === 'rename'
+              ? `Renamed folder to ${newPrefix}`
+              : `Moved folder to ${newPrefix}`
+          );
+        }
+      } else if (renameTarget.itemKind && onRenameEntry) {
+        const newPath =
+          renameTarget.mode === 'rename'
+            ? [getParentDir(renameTarget.path), raw.replace(/^\/+/, '')].filter(Boolean).join('/')
+            : [normPath(raw), renameTarget.name].filter(Boolean).join('/');
+        if (!newPath || newPath === renameTarget.path) {
+          setRenameTarget(null);
+          return;
+        }
+        await onRenameEntry(renameTarget.path, newPath, renameTarget.itemKind);
+        message.success(
+          renameTarget.mode === 'rename' ? `Renamed to ${newPath}` : `Moved to ${newPath}`
+        );
+      }
+      setRenameTarget(null);
+    } catch (err: any) {
+      message.error(`Action failed: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setRenaming(false);
+    }
+  };
+
+  const handleSaveRawModal = async () => {
+    if (!rawModalItem) return;
+    setSavingRawModal(true);
+    try {
+      if (rawModalItem.kind === 'layout' && onSaveLayoutFile) {
+        await onSaveLayoutFile(rawModalItem.path, rawModalText, `chore: update ${rawModalItem.path}`);
+      } else if (rawModalItem.kind === 'config' && onSaveConfig) {
+        await onSaveConfig(rawModalItem.path, rawModalText, `chore: update ${rawModalItem.path}`);
+      } else if (rawModalItem.kind === 'data' && onSaveDataFile) {
+        await onSaveDataFile(
+          rawModalItem.path,
+          rawModalText,
+          `chore: update ${rawModalItem.path}`,
+          false,
+          rawModalItem.dataItem?.sha
+        );
+      }
+      message.success(`Saved ${rawModalItem.path}`);
+      setRawModalItem(null);
+    } catch (err: any) {
+      message.error(`Save failed: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setSavingRawModal(false);
+    }
+  };
+
+  const handleAddFilterRule = () => {
+    if (!draftField.trim()) return;
+    if (draftOp !== 'exists' && draftOp === 'regex' && !isValidRegexPattern(draftValue)) {
+      message.warning('Invalid regex pattern.');
+      return;
+    }
+    const rule: FrontmatterFilterRule = {
+      id: `flt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      field: draftField.trim(),
+      operator: draftOp,
+      value: draftOp === 'exists' ? '' : draftValue,
+      exclude: draftExclude
+    };
+    setFilterRules((prev) => [...prev, rule]);
+    setFilterPopoverOpen(false);
+  };
+
+  const templateOptions = useMemo(() => {
+    return (schema?.templates || []).map((t) => ({
+      value: t.id,
+      label: `${t.label || t.name} (${t.fields.length} field${t.fields.length === 1 ? '' : 's'})`
+    }));
+  }, [schema?.templates]);
+
   const handleCreateNewFileSubmit = async (values: any) => {
     try {
-      const fileType = values.fileType; // 'page' | 'post' | 'data' | 'asset'
-      const rawName = values.fileName.trim();
-      const folder =
+      const fileType = values.fileType;
+      const rawName = String(values.fileName || '').trim();
+      const folder = normPath(
         values.targetFolder ||
-        (currentPath
-          ? currentPath
-          : fileType === 'data'
-          ? defaultDataPath
-          : fileType === 'asset' || fileType === 'media'
-          ? defaultMediaPath
-          : `${defaultContentPath}/posts`);
-      
+          currentPath ||
+          (fileType === 'data'
+            ? defaultDataPath
+            : fileType === 'asset'
+            ? defaultMediaPath
+            : `${defaultContentPath}/posts`)
+      );
+
       if (fileType === 'page' || fileType === 'post') {
         const cleanName = rawName.endsWith('.md') ? rawName : `${rawName}.md`;
-        const fullPath = `${folder.replace(/\/+$/, '')}/${cleanName}`;
-        await onCreateFile(fullPath, fileType, values.title || rawName.replace(/\.md$/, ''));
-        message.success(`Created Hugo document: ${fullPath}`);
+        const fullPath = folder ? `${folder}/${cleanName}` : cleanName;
+        const tpl = (schema?.templates || []).find((t) => t.id === values.templateSchemaId);
+        await onCreateFile(fullPath, fileType, values.title || rawName.replace(/\.md$/, ''), tpl);
+        message.success(`Created ${fullPath}`);
       } else if (fileType === 'data') {
         const format = values.dataFormat || 'yaml';
         const cleanName = rawName.includes('.') ? rawName : `${rawName}.${format}`;
-        const fullPath = `${folder.replace(/\/+$/, '')}/${cleanName}`;
-        
-        let initialData = '';
-        if (values.dataTemplate === 'team') {
-          initialData = format === 'json'
-            ? JSON.stringify([{ id: 'new-member', name: 'New Member', role: 'Contributor' }], null, 2)
-            : `- id: new-member\n  name: New Member\n  role: Contributor\n`;
-        } else if (values.dataTemplate === 'features') {
-          initialData = format === 'json'
-            ? JSON.stringify([{ id: 'feature-1', title: 'Feature One', description: 'Description' }], null, 2)
-            : `- id: feature-1\n  title: Feature One\n  description: Description\n`;
-        } else if (values.dataTemplate === 'map') {
-          initialData = format === 'json'
-            ? JSON.stringify({ site_title: 'My Hugo Site', theme: 'custom' }, null, 2)
-            : `site_title: My Hugo Site\ntheme: custom\n`;
-        } else {
-          initialData = format === 'json' ? '[]' : '# Data collection\n';
-        }
-
+        const fullPath = folder ? `${folder}/${cleanName}` : cleanName;
+        const initialData = format === 'json' ? '[]\n' : '# Data collection\n';
         if (onSaveDataFile) {
           await onSaveDataFile(fullPath, initialData, `feat(data): create ${fullPath}`, true);
-          message.success(`Created Hugo data file: ${fullPath}`);
+          message.success(`Created ${fullPath}`);
         }
       } else {
-        // Generic asset
-        const fullPath = `${folder.replace(/\/+$/, '')}/${rawName}`;
-        if (rawName.endsWith('.svg')) {
-          const svgContent = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">\n  <circle cx="50" cy="50" r="40" fill="#2563eb" />\n</svg>`;
-          const base64 = `data:image/svg+xml;base64,${btoa(svgContent)}`;
-          await onMediaUpload(fullPath, base64, `assets: create ${fullPath}`);
-        } else {
-          await onCreateFile(fullPath, 'other', rawName);
-        }
-        message.success(`Created asset: ${fullPath}`);
+        const fullPath = folder ? `${folder}/${rawName}` : rawName;
+        await onCreateFile(fullPath, 'other', rawName);
+        message.success(`Created ${fullPath}`);
       }
 
       setNewFileModalOpen(false);
       newFileForm.resetFields();
-      if (onRefresh) onRefresh();
     } catch (err: any) {
-      message.error(`Failed to create file: ${err.message}`);
+      message.error(`Failed to create file: ${err?.message || 'Unknown error'}`);
     }
   };
 
-  // Handler for New Folder creation
   const handleCreateFolderSubmit = async (values: any) => {
     try {
-      const folderName = values.folderName.trim().replace(/[^a-zA-Z0-9._-]/g, '-').toLowerCase();
-      const parent = values.parentFolder || currentPath || 'content';
-      const fullFolderPath = `${parent.replace(/\/+$/, '')}/${folderName}`;
-
+      const folderName = String(values.folderName || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9._-]/g, '-')
+        .toLowerCase();
+      const parent = normPath(values.parentFolder || currentPath || defaultContentPath);
+      const fullFolderPath = parent ? `${parent}/${folderName}` : folderName;
       if (onCreateFolder) {
         await onCreateFolder(fullFolderPath);
-      } else {
-        // Create an empty markdown or .gitkeep in the folder
-        const isContent = fullFolderPath.startsWith('content');
-        if (isContent) {
-          await onCreateFile(
-            `${fullFolderPath}/_index.md`,
-            'page',
-            folderName.replace(/-/g, ' ')
-          );
-        } else {
-          // Upload .gitkeep or placeholder
-          await onMediaUpload(
-            `${fullFolderPath}/.gitkeep`,
-            'data:text/plain;base64,',
-            `feat: create directory ${fullFolderPath}`
-          );
-        }
+      } else if (fullFolderPath.startsWith('content')) {
+        await onCreateFile(`${fullFolderPath}/_index.md`, 'page', folderName.replace(/-/g, ' '));
       }
-
-      message.success(`Created directory: ${fullFolderPath}`);
       setNewFolderModalOpen(false);
       newFolderForm.resetFields();
       setCurrentPath(fullFolderPath);
-      if (onRefresh) onRefresh();
+      message.success(`Created folder ${fullFolderPath}`);
     } catch (err: any) {
-      message.error(`Failed to create folder: ${err.message}`);
+      message.error(`Failed to create folder: ${err?.message || 'Unknown error'}`);
     }
   };
 
-  // Handle Media File Selection from Dragger
   const handleMediaFileChange = (info: any) => {
     const file = info.file.originFileObj || info.file;
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = (e) => {
-      const base64 = e.target?.result as string;
-      setUploadPendingFile({
-        name: file.name,
-        base64
-      });
-      setUploadCommitMsg(`assets(images): upload ${file.name}`);
+      setUploadPendingFile({ name: file.name, base64: e.target?.result as string });
+      setUploadCommitMsg(`assets: upload ${file.name}`);
     };
     reader.readAsDataURL(file);
   };
@@ -619,543 +934,667 @@ export const UnifiedItemFinder: React.FC<UnifiedItemFinderProps> = ({
     setIsUploading(true);
     try {
       const targetDir =
-        currentPath && (currentPath.startsWith(defaultMediaPath.split('/')[0]) || currentPath.startsWith('static') || currentPath.startsWith('assets'))
+        currentPath && (currentPath.startsWith('static') || currentPath.startsWith('assets'))
           ? currentPath
           : defaultMediaPath;
-      const cleanFileName = uploadPendingFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const cleanPath = `${targetDir.replace(/\/+$/, '')}/${cleanFileName}`;
-
+      const cleanName = uploadPendingFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const cleanPath = `${normPath(targetDir)}/${cleanName}`;
       await onMediaUpload(cleanPath, uploadPendingFile.base64, uploadCommitMsg);
       setUploadModalOpen(false);
       setUploadPendingFile(null);
-      message.success(`Committed and uploaded image to ${cleanPath}`);
-      if (onRefresh) onRefresh();
+      message.success(`Uploaded ${cleanPath}`);
     } catch (err: any) {
-      message.error(`Upload failed: ${err.message}`);
+      message.error(`Upload failed: ${err?.message || 'Unknown error'}`);
     } finally {
       setIsUploading(false);
     }
   };
 
-  return (
-    <div id="unified-item-finder" className="space-y-4">
-      {/* Top Header & Universal Controls */}
-      <div className={`p-4 rounded-xl border shadow-xs transition-colors ${
-        isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-      }`}>
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          {/* Left: Current Section Title & View Mode Toggle */}
-          <div className="flex items-center gap-3 flex-wrap">
-            <div className="flex items-center gap-2">
-              {iconOverride ? (
-                <span className="text-sm text-blue-500 flex items-center">{iconOverride}</span>
-              ) : activeScope === 'pages' ? (
-                <FileMarkdownOutlined className="text-sm text-blue-500" />
-              ) : activeScope === 'media' ? (
-                <PictureOutlined className="text-sm text-emerald-500" />
-              ) : activeScope === 'data' ? (
-                <DatabaseOutlined className="text-sm text-amber-500" />
-              ) : (
-                <AppstoreOutlined className="text-sm text-slate-500" />
-              )}
-              <span className="text-sm font-semibold text-slate-900 dark:text-white capitalize">
-                {titleOverride || (activeScope === 'all' ? 'All Items' : activeScope)}
-              </span>
-              <span className={`text-[11px] px-1.5 py-0.5 rounded font-mono ${isDark ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-600'}`}>
-                {activeScope === 'pages'
-                  ? counts.pagesCount
-                  : activeScope === 'media'
-                  ? counts.mediaCount
-                  : activeScope === 'data'
-                  ? counts.dataCount
-                  : counts.allCount}
-              </span>
-            </div>
+  const buildMenuItems = (item: UnifiedFinderItem): MenuProps['items'] => {
+    if (item.kind === 'folder') {
+      return [
+        {
+          key: 'open',
+          icon: <FolderOpenOutlined />,
+          label: 'Open folder',
+          onClick: () => setCurrentPath(item.path)
+        },
+        ...(onRenameFolder
+          ? [
+              {
+                key: 'rename',
+                icon: <EditOutlined />,
+                label: 'Rename folder',
+                onClick: () => openRenameModal(item, 'rename')
+              },
+              {
+                key: 'move',
+                icon: <DragOutlined />,
+                label: 'Move folder',
+                onClick: () => openRenameModal(item, 'move')
+              }
+            ]
+          : []),
+        ...(onDeleteFolder
+          ? [
+              { type: 'divider' as const },
+              {
+                key: 'delete',
+                danger: true,
+                icon: <DeleteOutlined />,
+                label: `Delete folder (${item.folderCount || 0})`,
+                onClick: () => {
+                  Modal.confirm({
+                    title: `Delete folder "${item.name}"?`,
+                    content: `This will stage deletion of ${item.folderCount || 0} item(s) inside ${item.path}/.`,
+                    okText: 'Delete folder',
+                    okButtonProps: { danger: true },
+                    onOk: () => handleDelete(item)
+                  });
+                }
+              }
+            ]
+          : [])
+      ];
+    }
 
-            {/* View Mode Toggle: Big Previews Grid, Compact Grid, Table List */}
-            <div className="flex items-center border rounded-lg p-0.5 border-slate-200 dark:border-slate-800">
-              <Tooltip title="Nice Big Previews (240px+ thumbnails)">
+    const canRename = item.kind !== 'config' && Boolean(onRenameEntry);
+    const canDelete =
+      (item.kind === 'page' && Boolean(item.pageItem)) ||
+      (item.kind === 'media' && Boolean(onDeleteMedia)) ||
+      (item.kind === 'data' && Boolean(onDeleteDataFile)) ||
+      (item.kind === 'layout' && Boolean(onDeleteLayoutFile));
+
+    const items: MenuProps['items'] = [
+      {
+        key: 'gui',
+        icon: item.kind === 'media' ? <EyeOutlined /> : <EditOutlined />,
+        label: item.kind === 'media' ? 'Preview image' : 'Open in GUI editor',
+        onClick: () => openGui(item)
+      }
+    ];
+
+    if (item.kind === 'page' || item.kind === 'data' || item.kind === 'layout' || item.kind === 'config') {
+      items.push({
+        key: 'raw',
+        icon: <CodeOutlined />,
+        label: 'Open in Raw editor',
+        onClick: () => openRaw(item)
+      });
+    }
+
+    if (item.kind === 'media') {
+      items.push(
+        {
+          key: 'copy-sc',
+          icon: <CodeOutlined />,
+          label: 'Copy figure shortcode',
+          onClick: () => {
+            navigator.clipboard.writeText(
+              `{{< figure src="/${item.path.replace(/^static\//, '')}" title="${item.title}" >}}`
+            );
+            message.success('Copied shortcode');
+          }
+        },
+        {
+          key: 'copy-url',
+          icon: <LinkOutlined />,
+          label: 'Copy relative path',
+          onClick: () => {
+            navigator.clipboard.writeText(`/${item.path.replace(/^static\//, '')}`);
+            message.success('Copied path');
+          }
+        }
+      );
+    }
+
+    if (item.kind === 'page' && onDuplicateFile && item.pageItem) {
+      items.push({
+        key: 'dup',
+        icon: <CopyOutlined />,
+        label: 'Duplicate',
+        onClick: () => onDuplicateFile(item.pageItem!)
+      });
+    }
+
+    items.push({
+      key: 'download',
+      icon: <DownloadOutlined />,
+      label: 'Download',
+      onClick: () => handleDownload(item)
+    });
+
+    if (canRename) {
+      items.push(
+        { type: 'divider' },
+        {
+          key: 'rename',
+          icon: <EditOutlined />,
+          label: 'Rename',
+          onClick: () => openRenameModal(item, 'rename')
+        },
+        {
+          key: 'move',
+          icon: <DragOutlined />,
+          label: 'Move to folder…',
+          onClick: () => openRenameModal(item, 'move')
+        }
+      );
+    }
+
+    if (canDelete) {
+      items.push(
+        { type: 'divider' },
+        {
+          key: 'delete',
+          danger: true,
+          icon: <DeleteOutlined />,
+          label: 'Delete',
+          onClick: () => {
+            Modal.confirm({
+              title: `Delete "${item.name}"?`,
+              okText: 'Delete',
+              okButtonProps: { danger: true },
+              onOk: () => handleDelete(item)
+            });
+          }
+        }
+      );
+    }
+
+    return items;
+  };
+
+  const renderItemIcon = (item: UnifiedFinderItem, size = 16) => {
+    if (item.kind === 'folder') {
+      return <FolderOutlined style={{ fontSize: size, color: '#f59e0b' }} />;
+    }
+    if (item.kind === 'media' && item.previewUrl) {
+      return (
+        <CompactMediaThumb
+          src={item.previewUrl}
+          alt={item.name}
+          mediaItem={item.mediaItem}
+          onResolveMediaUrl={onResolveMediaUrl}
+          size={size === 16 ? 26 : 36}
+        />
+      );
+    }
+    if (item.kind === 'page') {
+      return <FileMarkdownOutlined style={{ fontSize: size, color: token.colorPrimary }} />;
+    }
+    if (item.kind === 'data') {
+      return <DatabaseOutlined style={{ fontSize: size, color: '#d97706' }} />;
+    }
+    if (item.kind === 'layout') {
+      return <CodeOutlined style={{ fontSize: size, color: '#06b6d4' }} />;
+    }
+    if (item.kind === 'config') {
+      return <FileTextOutlined style={{ fontSize: size, color: '#8b5cf6' }} />;
+    }
+    return <FileTextOutlined style={{ fontSize: size, color: token.colorTextSecondary }} />;
+  };
+
+  const filterPopoverContent = (
+    <div style={{ width: 310 }} className="space-y-2.5 p-0.5">
+      <Flex justify="space-between" align="center">
+        <Text strong style={{ fontSize: 12 }}>
+          Add frontmatter / file filter
+        </Text>
+        <Segmented
+          size="small"
+          value={draftExclude ? 'exclude' : 'include'}
+          onChange={(v) => setDraftExclude(v === 'exclude')}
+          options={[
+            { label: 'Include', value: 'include' },
+            { label: 'Exclude', value: 'exclude' }
+          ]}
+        />
+      </Flex>
+
+      <Select
+        size="small"
+        showSearch
+        className="w-full"
+        value={draftField}
+        onChange={(val) => {
+          setDraftField(val);
+          if (val === 'draft') {
+            setDraftOp('equals');
+            setDraftValue('true');
+          } else if (val === 'date' || val === 'created' || val === 'lastmod') {
+            setDraftOp('after');
+            setDraftValue('2025-01-01');
+          }
+        }}
+        options={availableFilterFields}
+        placeholder="Field name"
+      />
+
+      <Select
+        size="small"
+        className="w-full"
+        value={draftOp}
+        onChange={(val) => setDraftOp(val)}
+        options={OPERATOR_OPTIONS}
+      />
+
+      {draftOp !== 'exists' && (
+        draftField === 'draft' && draftOp === 'equals' ? (
+          <Select
+            size="small"
+            className="w-full"
+            value={draftValue}
+            onChange={setDraftValue}
+            options={[
+              { label: 'true (Drafts)', value: 'true' },
+              { label: 'false (Published)', value: 'false' }
+            ]}
+          />
+        ) : (
+          <Input
+            size="small"
+            value={draftValue}
+            status={draftOp === 'regex' && draftValue && !isValidRegexPattern(draftValue) ? 'error' : undefined}
+            onChange={(e) => setDraftValue(e.target.value)}
+            placeholder={
+              draftOp === 'regex'
+                ? 'e.g. ^release|2026'
+                : draftOp === 'before' || draftOp === 'after'
+                ? 'YYYY-MM-DD'
+                : 'Value'
+            }
+            onPressEnter={handleAddFilterRule}
+          />
+        )
+      )}
+
+      <Flex justify="end" gap={6}>
+        <Button size="small" onClick={() => setFilterPopoverOpen(false)}>
+          Cancel
+        </Button>
+        <Button size="small" type="primary" icon={<PlusOutlined />} onClick={handleAddFilterRule}>
+          Add filter
+        </Button>
+      </Flex>
+    </div>
+  );
+
+  return (
+    <div id="unified-item-finder" className="space-y-2.5">
+      {/* Sleek Compact Toolbar */}
+      <div
+        className={`rounded-lg border px-3 py-2.5 transition-colors ${
+          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+        }`}
+      >
+        <Flex justify="space-between" align="center" gap={8} wrap>
+          <Space size={8} wrap className="min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+              {iconOverride || <FolderOutlined />}
+              <span>{showAllFiles ? 'All Files' : titleOverride || scope}</span>
+            </span>
+            <Text type="secondary" className="tabular-nums text-[11px] font-mono">
+              {entriesInView.length} shown
+            </Text>
+
+            {/* Show All Files bypass toggle (unseen CMS schema filters never lock files away) */}
+            {(hiddenFilterCount > 0 || normalizedPrefix) && (
+              <Tooltip
+                title={
+                  showAllFiles
+                    ? 'Showing all files across the entire site (schema root & hidden filters bypassed)'
+                    : `Schema root: /${normalizedPrefix || ''}${
+                        hiddenFilterCount > 0 ? ` · ${hiddenFilterCount} hidden filter(s) active` : ''
+                      }. Click to browse all files.`
+                }
+              >
                 <Button
                   size="small"
-                  type={viewMode === 'big-grid' ? 'primary' : 'text'}
-                  icon={<PictureOutlined />}
-                  onClick={() => setViewMode('big-grid')}
-                  className="text-xs font-medium"
+                  type={showAllFiles ? 'primary' : 'default'}
+                  ghost={showAllFiles}
+                  icon={<GlobalOutlined />}
+                  onClick={() => handleToggleShowAll(!showAllFiles)}
+                  className="text-[11px]"
                 >
-                  Big Previews
+                  {showAllFiles ? 'All files' : hiddenFilterCount > 0 ? `All (${hiddenFilterCount} hidden)` : 'All files'}
                 </Button>
               </Tooltip>
-              <Tooltip title="Compact Grid">
-                <Button
-                  size="small"
-                  type={viewMode === 'grid' ? 'primary' : 'text'}
-                  icon={<AppstoreOutlined />}
-                  onClick={() => setViewMode('grid')}
-                  className="text-xs"
-                />
-              </Tooltip>
-              <Tooltip title="List / Details View">
-                <Button
-                  size="small"
-                  type={viewMode === 'table' ? 'primary' : 'text'}
-                  icon={<BarsOutlined />}
-                  onClick={() => setViewMode('table')}
-                  className="text-xs"
-                />
-              </Tooltip>
-            </div>
-          </div>
+            )}
+          </Space>
 
-          {/* Right: Actions (New File, New Folder, Upload Media, Refresh) */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <Space size={6} wrap>
             <Button
-              id="finder-new-file-btn"
+              size="small"
               type="primary"
               icon={<FileAddOutlined />}
               onClick={() => {
                 newFileForm.setFieldsValue({
-                  fileType: activeScope === 'media' ? 'asset' : activeScope === 'data' ? 'data' : 'post',
-                  targetFolder: currentPath || (activeScope === 'data' ? 'data' : activeScope === 'media' ? 'static/images' : 'content/posts'),
+                  fileType: scope === 'media' ? 'asset' : scope === 'data' ? 'data' : 'post',
+                  targetFolder: currentPath || (scope === 'data' ? defaultDataPath : scope === 'media' ? defaultMediaPath : `${defaultContentPath}/posts`),
                   dataFormat: 'yaml',
-                  dataTemplate: 'list',
-                  archetype: 'post'
+                  templateSchemaId: undefined
                 });
                 setNewFileModalOpen(true);
               }}
-              className="bg-blue-600 hover:bg-blue-500 font-medium text-xs"
             >
-              New File
+              New
             </Button>
-
             <Button
-              id="finder-new-folder-btn"
+              size="small"
               icon={<FolderAddOutlined />}
               onClick={() => {
-                newFolderForm.setFieldsValue({
-                  parentFolder: currentPath || (activeScope === 'data' ? 'data' : activeScope === 'media' ? 'static/images' : 'content/posts')
-                });
+                newFolderForm.setFieldsValue({ parentFolder: currentPath || defaultContentPath });
                 setNewFolderModalOpen(true);
               }}
-              className="text-xs font-medium"
             >
-              New Folder
+              Folder
             </Button>
-
-            <Button
-              id="finder-upload-media-btn"
-              icon={<CloudUploadOutlined />}
-              onClick={() => setUploadModalOpen(true)}
-              className="text-xs font-medium"
-            >
-              Upload Media
-            </Button>
-
+            <Tooltip title="Upload media">
+              <Button size="small" icon={<CloudUploadOutlined />} onClick={() => setUploadModalOpen(true)} />
+            </Tooltip>
+            <Segmented
+              size="small"
+              value={viewMode}
+              onChange={(v) => setViewMode(v as FinderViewMode)}
+              options={[
+                { value: 'list', icon: <BarsOutlined /> },
+                { value: 'grid', icon: <AppstoreOutlined /> }
+              ]}
+            />
             {onRefresh && (
-              <Tooltip title="Refresh Repository Items">
-                <Button
-                  icon={<ReloadOutlined />}
-                  onClick={onRefresh}
-                  size="middle"
-                  className="text-slate-500"
-                />
+              <Tooltip title="Refresh">
+                <Button size="small" icon={<ReloadOutlined />} onClick={onRefresh} />
               </Tooltip>
             )}
-          </div>
-        </div>
+          </Space>
+        </Flex>
 
-        {/* Secondary Bar: Breadcrumbs & Search & Filters */}
-        <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-          {/* Breadcrumb Navigation */}
-          <div className="flex items-center gap-1.5 overflow-x-auto max-w-full py-0.5 text-xs">
-            {currentPath && currentPath !== basePath ? (
-              <Button
-                size="small"
-                type="text"
-                icon={<ArrowLeftOutlined />}
-                onClick={() => {
-                  const parts = currentPath.split('/');
-                  parts.pop();
-                  const nextPath = parts.join('/');
-                  setCurrentPath(basePath && !nextPath.startsWith(basePath) ? basePath : nextPath);
-                }}
-                className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 mr-1"
-              >
-                Up
-              </Button>
-            ) : null}
-
+        {/* Secondary Compact Bar: Breadcrumbs + Regex Search + Multi-Filter */}
+        <Flex
+          justify="space-between"
+          align="center"
+          gap={8}
+          wrap
+          className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800"
+        >
+          <div className="flex items-center gap-1 min-w-0 overflow-x-auto text-xs">
+            {canGoUp && (
+              <Button size="small" type="text" icon={<ArrowLeftOutlined />} onClick={handleGoUp} />
+            )}
             <Breadcrumb
               items={breadcrumbs.map((b, idx) => ({
                 title: (
                   <span
                     onClick={() => setCurrentPath(b.path)}
-                    className={`cursor-pointer hover:text-blue-600 transition-colors flex items-center gap-1 font-mono ${
-                      idx === breadcrumbs.length - 1 ? 'font-bold text-slate-800 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'
+                    className={`cursor-pointer hover:text-blue-500 font-mono text-[11px] inline-flex items-center gap-1 ${
+                      idx === breadcrumbs.length - 1 ? 'font-semibold' : 'text-slate-500'
                     }`}
                   >
-                    {idx === 0 ? <HomeOutlined className="text-[11px]" /> : <FolderOutlined className="text-[11px] text-amber-500" />}
+                    {idx === 0 ? <HomeOutlined /> : null}
                     {b.label}
                   </span>
                 )
               }))}
             />
-
-            {currentPath && (
-              <Tag color="blue" className="font-mono text-[10px] ml-1">
-                {visibleItems.length} items in /{currentPath}
-              </Tag>
-            )}
           </div>
 
-          {/* Search & Tag Filter */}
-          <div className="flex items-center gap-2 w-full md:w-auto">
+          <Space size={6} wrap className="w-full sm:w-auto justify-end">
             <Input
-              placeholder={`Search ${activeScope === 'all' ? 'files, images, and data' : activeScope}...`}
-              prefix={<SearchOutlined className="text-slate-400" />}
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
+              size="small"
               allowClear
-              className="w-full md:w-64 text-xs"
+              prefix={<SearchOutlined className="text-slate-400" />}
+              suffix={
+                <Tooltip title={searchIsRegex ? 'Regex mode ON (click to disable)' : 'Enable Regex search'}>
+                  <button
+                    type="button"
+                    onClick={() => setSearchIsRegex((v) => !v)}
+                    className={`px-1 rounded text-[10px] font-mono border-0 cursor-pointer ${
+                      searchIsRegex
+                        ? 'bg-blue-500 text-white'
+                        : 'bg-transparent text-slate-400 hover:text-slate-600'
+                    }`}
+                  >
+                    .*
+                  </button>
+                </Tooltip>
+              }
+              status={!searchRegexValid ? 'error' : undefined}
+              placeholder={searchIsRegex ? 'Regex e.g. ^content/.*\\.md$' : 'Filter name, path, tag…'}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full sm:w-56"
             />
 
-            {activeScope === 'pages' && (
-              <Select
-                value={statusFilter}
-                onChange={setStatusFilter}
-                size="middle"
-                className="w-28 text-xs"
-                options={[
-                  { label: 'All Status', value: 'all' },
-                  { label: 'Drafts', value: 'draft' },
-                  { label: 'Published', value: 'published' }
-                ]}
-              />
-            )}
+            <Popover
+              trigger="click"
+              placement="bottomRight"
+              open={filterPopoverOpen}
+              onOpenChange={setFilterPopoverOpen}
+              content={filterPopoverContent}
+            >
+              <Badge count={filterRules.length} size="small">
+                <Button size="small" icon={<FilterOutlined />}>
+                  Filter
+                </Button>
+              </Badge>
+            </Popover>
+          </Space>
+        </Flex>
 
-            {availableTags.length > 0 && activeScope !== 'media' && (
-              <Select
-                value={selectedTag}
-                onChange={setSelectedTag}
-                size="middle"
-                className="w-32 text-xs"
-                options={[
-                  { label: 'All Tags', value: 'all' },
-                  ...availableTags.map(t => ({ label: `#${t}`, value: t }))
-                ]}
-              />
-            )}
-          </div>
-        </div>
+        {/* Active Filter Chips */}
+        {filterRules.length > 0 && (
+          <Flex gap={6} wrap align="center" className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/70">
+            {filterRules.map((rule) => (
+              <Tag
+                key={rule.id}
+                closable
+                color={rule.exclude ? 'red' : 'blue'}
+                onClose={() => setFilterRules((prev) => prev.filter((r) => r.id !== rule.id))}
+                className="m-0 font-mono text-[11px]"
+              >
+                {rule.exclude ? 'EXCLUDE ' : 'INCLUDE '}
+                {rule.field} {rule.operator}
+                {rule.operator !== 'exists' ? ` "${rule.value}"` : ''}
+              </Tag>
+            ))}
+            <Button size="small" type="link" onClick={() => setFilterRules([])} className="p-0 h-auto text-[11px]">
+              Clear all
+            </Button>
+          </Flex>
+        )}
       </div>
 
-      {/* Subfolder Browser Cards (when not searching) */}
-      {!searchQuery && currentSubfolders.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider shrink-0 flex items-center gap-1">
-            <FolderOutlined /> Folders:
-          </span>
-          {currentSubfolders.map(({ name: subfolder, count }) => (
-            <div
-              key={subfolder}
-              onClick={() => handleEnterFolder(subfolder)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer select-none transition-all hover:scale-[1.02] shadow-2xs text-xs shrink-0 ${
-                isDark
-                  ? 'bg-slate-800/80 border-slate-700 hover:bg-slate-800 text-slate-200'
-                  : 'bg-white border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-slate-700'
-              }`}
-            >
-              <FolderOutlined className="text-amber-500 text-sm" />
-              <span className="font-mono font-medium">{subfolder}</span>
-              <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
-                isDark ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-500'
-              }`}>
-                {count}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Empty State */}
-      {visibleItems.length === 0 && currentSubfolders.length === 0 && (
-        <div className={`p-12 text-center rounded-xl border border-dashed ${
-          isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-white'
-        }`}>
+      {/* File Browser Surface (Folders inline next to files!) */}
+      {entriesInView.length === 0 ? (
+        <div
+          className={`py-10 px-4 text-center rounded-lg border border-dashed ${
+            isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-white'
+          }`}
+        >
           <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={
-              <div className="space-y-1">
-                <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                  No items found in this directory
-                </p>
-                <p className="text-xs text-slate-400">
-                  Create a new file, subfolder, or upload media assets to get started.
-                </p>
-              </div>
+              <Text type="secondary" className="text-xs">
+                {isFlatMode ? 'No items match your search or filters.' : 'This folder is empty.'}
+              </Text>
             }
-          >
-            <Space>
-              <Button
-                type="primary"
-                icon={<FileAddOutlined />}
-                size="small"
-                onClick={() => setNewFileModalOpen(true)}
-              >
-                Create File
-              </Button>
-              <Button
-                icon={<FolderAddOutlined />}
-                size="small"
-                onClick={() => setNewFolderModalOpen(true)}
-              >
-                Create Folder
-              </Button>
-              <Button
-                icon={<CloudUploadOutlined />}
-                size="small"
-                onClick={() => setUploadModalOpen(true)}
-              >
-                Upload Image
-              </Button>
-            </Space>
-          </Empty>
+          />
         </div>
-      )}
+      ) : viewMode === 'list' ? (
+        <div
+          className={`rounded-lg border overflow-hidden ${
+            isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          }`}
+        >
+          {/* Compact Header Row */}
+          <div className="hidden md:grid grid-cols-12 gap-2 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/80">
+            <div className="col-span-5">Name</div>
+            <div className="col-span-2">Status / Type</div>
+            <div className="col-span-2">Date</div>
+            <div className="col-span-1 text-right">Size</div>
+            <div className="col-span-2 text-right">Actions</div>
+          </div>
 
-      {/* MODE 1: NICE BIG PREVIEWS GRID (240px+ Cards for Images, Documents, and Data) */}
-      {viewMode === 'big-grid' && visibleItems.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {visibleItems.map(item => {
-            const isMedia = item.kind === 'media';
-            const isPage = item.kind === 'page';
-            const isData = item.kind === 'data';
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            {entriesInView.map((item) => {
+              const isFolder = item.kind === 'folder';
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => openGui(item)}
+                  className={`grid grid-cols-12 gap-2 items-center px-3 py-1.5 cursor-pointer transition-colors group ${
+                    isDark ? 'hover:bg-slate-800/70' : 'hover:bg-slate-50'
+                  }`}
+                >
+                  {/* Name & Path */}
+                  <div className="col-span-8 md:col-span-5 flex items-center gap-2.5 min-w-0">
+                    {renderItemIcon(item, 16)}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`text-xs truncate ${
+                            isFolder ? 'font-semibold' : 'font-medium'
+                          }`}
+                          title={item.title || item.name}
+                        >
+                          {item.name}
+                        </span>
+                        {item.kind === 'page' && item.title && item.title !== item.name && (
+                          <span className="text-[11px] text-slate-400 truncate hidden lg:inline">
+                            {item.title}
+                          </span>
+                        )}
+                      </div>
+                      {isFlatMode && (
+                        <div className="text-[10px] font-mono text-slate-400 truncate">
+                          {item.path}
+                        </div>
+                      )}
+                    </div>
+                  </div>
 
+                  {/* Status / Type */}
+                  <div className="hidden md:flex col-span-2 items-center gap-1 min-w-0">
+                    {isFolder ? (
+                      <Text type="secondary" className="text-[11px] tabular-nums">
+                        {item.folderCount} item{item.folderCount === 1 ? '' : 's'}
+                      </Text>
+                    ) : item.kind === 'page' ? (
+                      <Tag
+                        variant="filled"
+                        color={item.isDraft ? 'warning' : 'success'}
+                        className="m-0 text-[10px] leading-4 px-1.5"
+                      >
+                        {item.isDraft ? 'Draft' : 'Published'}
+                      </Tag>
+                    ) : (
+                      <Tag variant="filled" className="m-0 text-[10px] uppercase leading-4 px-1.5 font-mono">
+                        {item.extension || item.kind}
+                      </Tag>
+                    )}
+                    {item.tags && item.tags.length > 0 && (
+                      <span className="text-[10px] text-slate-400 truncate">
+                        #{item.tags[0]}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Date */}
+                  <div className="hidden md:block col-span-2 text-[11px] font-mono text-slate-400 tabular-nums">
+                    {item.date || '—'}
+                  </div>
+
+                  {/* Size */}
+                  <div className="hidden md:block col-span-1 text-right text-[11px] font-mono text-slate-400 tabular-nums">
+                    {isFolder ? '—' : formatBytes(item.size)}
+                  </div>
+
+                  {/* Actions */}
+                  <div
+                    className="col-span-4 md:col-span-2 flex items-center justify-end gap-0.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {!isFolder && (item.kind === 'page' || item.kind === 'data' || item.kind === 'layout') && (
+                      <Tooltip title="Open in Raw editor">
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<CodeOutlined />}
+                          onClick={() => openRaw(item)}
+                          className="text-slate-400 hover:text-blue-500 h-6 w-6 min-w-0 p-0"
+                        />
+                      </Tooltip>
+                    )}
+                    {!isFolder && (
+                      <Tooltip title="Download">
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<DownloadOutlined />}
+                          onClick={() => handleDownload(item)}
+                          className="text-slate-400 hover:text-blue-500 h-6 w-6 min-w-0 p-0 hidden sm:inline-flex"
+                        />
+                      </Tooltip>
+                    )}
+                    <Dropdown trigger={['click']} menu={{ items: buildMenuItems(item) }}>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<MoreOutlined />}
+                        className="text-slate-400 hover:text-slate-700 h-6 w-6 min-w-0 p-0"
+                      />
+                    </Dropdown>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        /* Compact Responsive Grid (NO big previews!) */
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+          {entriesInView.map((item) => {
+            const isFolder = item.kind === 'folder';
             return (
               <div
                 key={item.id}
-                className={`group rounded-xl border overflow-hidden transition-all duration-200 flex flex-col justify-between shadow-2xs hover:shadow-md ${
+                onClick={() => openGui(item)}
+                className={`group rounded-lg border px-2.5 py-2 cursor-pointer transition-all flex flex-col gap-1.5 min-w-0 ${
                   isDark
-                    ? 'bg-slate-900 border-slate-800 hover:border-blue-500/50'
+                    ? 'bg-slate-900 border-slate-800 hover:border-blue-500/60'
                     : 'bg-white border-slate-200 hover:border-blue-400'
                 }`}
               >
-                {/* BIG PREVIEW AREA */}
-                <div
-                  onClick={() => {
-                    if (isMedia && item.mediaItem) {
-                      setInspectMediaItem(item.mediaItem);
-                    } else if (isPage && item.pageItem) {
-                      onSelectFile(item.pageItem);
-                    } else if (isData && item.dataItem && onSelectDataFile) {
-                      onSelectDataFile(item.dataItem);
-                    }
-                  }}
-                  className={`relative w-full h-52 flex items-center justify-center cursor-pointer overflow-hidden select-none transition-all ${
-                    isMedia
-                      ? 'bg-slate-950/80'
-                      : isDark ? 'bg-slate-800/40' : 'bg-slate-50'
-                  }`}
-                >
-                  {isMedia && item.previewUrl ? (
-                    <>
-                      {/* Image Thumbnail */}
-                      <MediaPreviewImg
-                        src={item.previewUrl}
-                        alt={item.name}
-                        mediaItem={item.mediaItem}
-                        onResolveMediaUrl={onResolveMediaUrl}
-                        className="w-full h-full object-contain p-2 transition-transform duration-300 group-hover:scale-105"
+                <div className="flex items-start justify-between gap-1">
+                  {renderItemIcon(item, 22)}
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <Dropdown trigger={['click']} menu={{ items: buildMenuItems(item) }}>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<MoreOutlined />}
+                        className="h-5 w-5 min-w-0 p-0 text-slate-400"
                       />
-                      {/* Floating Format & Dimension Badges */}
-                      <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                        <Tag color="cyan" className="font-mono text-[10px] uppercase font-bold border-none m-0 shadow-xs">
-                          {item.extension}
-                        </Tag>
-                        {item.size ? (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/60 text-white backdrop-blur-xs">
-                            {formatBytes(item.size)}
-                          </span>
-                        ) : null}
-                      </div>
-
-                      {/* Hover Overlay with Quick Copy & Inspect */}
-                      <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 p-3">
-                        <Tooltip title="Inspect Large Preview & Zoom">
-                          <Button
-                            shape="circle"
-                            type="primary"
-                            icon={<EyeOutlined />}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (item.mediaItem) setInspectMediaItem(item.mediaItem);
-                            }}
-                          />
-                        </Tooltip>
-                        <Tooltip title="Copy Hugo Shortcode">
-                          <Button
-                            shape="circle"
-                            icon={<CodeOutlined />}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const shortcode = `{{< figure src="/${item.path.replace(/^static\//, '')}" title="${item.title}" >}}`;
-                              copyText(shortcode, 'Hugo Shortcode');
-                            }}
-                          />
-                        </Tooltip>
-                        <Tooltip title="Copy Markdown Embed">
-                          <Button
-                            shape="circle"
-                            icon={<CopyOutlined />}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const md = `![${item.title}](/${item.path.replace(/^static\//, '')})`;
-                              copyText(md, 'Markdown Embed');
-                            }}
-                          />
-                        </Tooltip>
-                      </div>
-                    </>
-                  ) : isPage ? (
-                    // Document Preview Card Top
-                    <div className="w-full h-full p-4 flex flex-col justify-between">
-                      <div className="flex items-center justify-between">
-                        <Tag color={item.isDraft ? 'warning' : 'success'} className="text-[10px] font-medium border-none m-0">
-                          {item.isDraft ? 'Draft' : 'Published'}
-                        </Tag>
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {item.pageItem?.format?.toUpperCase() || 'YAML'}
-                        </span>
-                      </div>
-                      <div className="my-auto text-center px-2">
-                        <FileMarkdownOutlined className="text-4xl text-blue-500 mb-2 opacity-80 group-hover:scale-110 transition-transform" />
-                        <h4 className="text-xs font-semibold line-clamp-2 text-slate-800 dark:text-slate-100">
-                          {item.title}
-                        </h4>
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                        <span>{item.pageItem ? calculateHugoReadingStats(item.pageItem.content).readingTimeMinutes + 'm read' : ''}</span>
-                        <span>{formatBytes(item.size)}</span>
-                      </div>
-                    </div>
-                  ) : (
-                    // Data File Preview Card Top
-                    <div className="w-full h-full p-4 flex flex-col justify-between">
-                      <div className="flex items-center justify-between">
-                        <Tag color="orange" className="text-[10px] font-mono uppercase font-bold border-none m-0">
-                          {item.extension}
-                        </Tag>
-                        <span className="text-[10px] font-mono text-slate-400">Hugo Data</span>
-                      </div>
-                      <div className="my-auto text-center px-2">
-                        <DatabaseOutlined className="text-4xl text-amber-500 mb-2 opacity-80 group-hover:scale-110 transition-transform" />
-                        <h4 className="text-xs font-semibold line-clamp-2 font-mono text-slate-800 dark:text-slate-100">
-                          {item.name}
-                        </h4>
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                        <span>data source</span>
-                        <span>{formatBytes(item.size)}</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* CARD FOOTER INFO & ACTIONS */}
-                <div className="p-3 border-t border-slate-100 dark:border-slate-800/80 bg-white/50 dark:bg-slate-900/50">
-                  <div className="flex items-start justify-between gap-1 mb-1.5">
-                    <div className="min-w-0 flex-1">
-                      <p
-                        onClick={() => {
-                          if (isMedia && item.mediaItem) setInspectMediaItem(item.mediaItem);
-                          if (isPage && item.pageItem) onSelectFile(item.pageItem);
-                          if (isData && item.dataItem && onSelectDataFile) onSelectDataFile(item.dataItem);
-                        }}
-                        className="text-xs font-semibold truncate cursor-pointer hover:text-blue-600 transition-colors"
-                        title={item.title || item.name}
-                      >
-                        {item.title || item.name}
-                      </p>
-                      <p className="text-[11px] font-mono text-slate-400 truncate" title={item.path}>
-                        {item.path}
-                      </p>
-                    </div>
-
-                    {/* Actions Menu */}
-                    <Dropdown
-                      trigger={['click']}
-                      menu={{
-                        items: [
-                          {
-                            key: 'open',
-                            label: isMedia ? 'View Full Image' : 'Open in Editor',
-                            icon: isMedia ? <EyeOutlined /> : <EditOutlined />,
-                            onClick: () => {
-                              if (isMedia && item.mediaItem) setInspectMediaItem(item.mediaItem);
-                              if (isPage && item.pageItem) onSelectFile(item.pageItem);
-                              if (isData && item.dataItem && onSelectDataFile) onSelectDataFile(item.dataItem);
-                            }
-                          },
-                          isMedia ? {
-                            key: 'copy-shortcode',
-                            label: 'Copy Shortcode',
-                            icon: <CodeOutlined />,
-                            onClick: () => {
-                              const shortcode = `{{< figure src="/${item.path.replace(/^static\//, '')}" title="${item.title}" >}}`;
-                              copyText(shortcode, 'Hugo Shortcode');
-                            }
-                          } : null,
-                          isMedia ? {
-                            key: 'copy-url',
-                            label: 'Copy Relative Path',
-                            icon: <LinkOutlined />,
-                            onClick: () => copyText(`/${item.path.replace(/^static\//, '')}`, 'Asset Path')
-                          } : null,
-                          isPage && onDuplicateFile && item.pageItem ? {
-                            key: 'duplicate',
-                            label: 'Duplicate Document',
-                            icon: <CopyOutlined />,
-                            onClick: () => onDuplicateFile(item.pageItem!)
-                          } : null,
-                          {
-                            type: 'divider'
-                          },
-                          {
-                            key: 'delete',
-                            danger: true,
-                            label: 'Delete Item',
-                            icon: <DeleteOutlined />,
-                            onClick: async () => {
-                              if (isPage && item.pageItem) {
-                                await onDeleteFile(item.pageItem);
-                              } else if (isMedia && item.mediaItem && onDeleteMedia) {
-                                await onDeleteMedia(item.mediaItem);
-                              } else if (isData && item.dataItem && onDeleteDataFile) {
-                                await onDeleteDataFile(item.path, item.dataItem.sha, `delete(data): remove ${item.path}`);
-                              }
-                            }
-                          }
-                        ].filter(Boolean) as any
-                      }}
-                    >
-                      <Button size="small" type="text" className="text-slate-400 hover:text-slate-600 px-1">
-                        •••
-                      </Button>
                     </Dropdown>
                   </div>
-
-                  {/* Tags for pages */}
-                  {item.tags && item.tags.length > 0 && (
-                    <div className="flex items-center gap-1 flex-wrap mt-1">
-                      {item.tags.slice(0, 3).map(tag => (
-                        <span
-                          key={tag}
-                          onClick={() => setSelectedTag(tag)}
-                          className="text-[9px] px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 font-mono cursor-pointer hover:text-blue-600"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium truncate" title={item.name}>
+                    {item.name}
+                  </div>
+                  <div className="flex items-center justify-between gap-1 mt-0.5 text-[10px] text-slate-400 font-mono">
+                    {isFolder ? (
+                      <span>{item.folderCount} items</span>
+                    ) : item.kind === 'page' ? (
+                      <span className={item.isDraft ? 'text-amber-500' : 'text-emerald-500'}>
+                        {item.isDraft ? 'Draft' : 'Live'}
+                      </span>
+                    ) : (
+                      <span className="uppercase">{item.extension}</span>
+                    )}
+                    {!isFolder && <span>{formatBytes(item.size)}</span>}
+                  </div>
                 </div>
               </div>
             );
@@ -1163,665 +1602,296 @@ export const UnifiedItemFinder: React.FC<UnifiedItemFinderProps> = ({
         </div>
       )}
 
-      {/* MODE 2: COMPACT GRID VIEW (160px) */}
-      {viewMode === 'grid' && visibleItems.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-          {visibleItems.map(item => {
-            const isMedia = item.kind === 'media';
-            return (
-              <div
-                key={item.id}
-                onClick={() => {
-                  if (isMedia && item.mediaItem) setInspectMediaItem(item.mediaItem);
-                  if (item.kind === 'page' && item.pageItem) onSelectFile(item.pageItem);
-                  if (item.kind === 'data' && item.dataItem && onSelectDataFile) onSelectDataFile(item.dataItem);
-                }}
-                className={`p-3 rounded-xl border flex flex-col items-center text-center cursor-pointer transition-all hover:scale-102 select-none ${
-                  isDark
-                    ? 'bg-slate-900 border-slate-800 hover:border-blue-500'
-                    : 'bg-white border-slate-200 hover:border-blue-400 hover:shadow-xs'
-                }`}
-              >
-                <div className="w-16 h-16 mb-2 flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                  {isMedia && item.previewUrl ? (
-                    <MediaPreviewImg
-                      src={item.previewUrl}
-                      alt={item.name}
-                      mediaItem={item.mediaItem}
-                      onResolveMediaUrl={onResolveMediaUrl}
-                      className="w-full h-full object-cover"
-                      compact
-                    />
-                  ) : item.kind === 'page' ? (
-                    <FileMarkdownOutlined className="text-2xl text-blue-500" />
-                  ) : (
-                    <DatabaseOutlined className="text-2xl text-amber-500" />
-                  )}
-                </div>
-                <span className="text-xs font-medium truncate w-full" title={item.name}>
-                  {item.title || item.name}
-                </span>
-                <span className="text-[10px] font-mono text-slate-400 truncate w-full">
-                  {item.extension?.toUpperCase()} • {formatBytes(item.size)}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* MODE 3: TABLE / LIST VIEW */}
-      {viewMode === 'table' && visibleItems.length > 0 && (
-        <div className={`rounded-xl border overflow-hidden shadow-2xs ${
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-        }`}>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className={`border-b ${isDark ? 'border-slate-800 bg-slate-800/40 text-slate-300' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
-                  <th className="py-2.5 px-4 font-semibold">Item</th>
-                  <th className="py-2.5 px-3 font-semibold">Type</th>
-                  <th className="py-2.5 px-3 font-semibold">Path</th>
-                  <th className="py-2.5 px-3 font-semibold">Size</th>
-                  <th className="py-2.5 px-3 font-semibold">Status / Details</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {visibleItems.map(item => (
-                  <tr
-                    key={item.id}
-                    className={`hover:bg-blue-50/30 dark:hover:bg-slate-800/60 transition-colors ${
-                      isDark ? 'text-slate-200' : 'text-slate-800'
-                    }`}
-                  >
-                    <td className="py-2.5 px-4 flex items-center gap-2.5">
-                      {item.kind === 'media' && item.previewUrl ? (
-                        <div
-                          onClick={() => item.mediaItem && setInspectMediaItem(item.mediaItem)}
-                          className="w-8 h-8 rounded border border-slate-200 dark:border-slate-700 bg-black/10 overflow-hidden shrink-0 cursor-pointer"
-                        >
-                          <MediaPreviewImg
-                            src={item.previewUrl}
-                            alt={item.name}
-                            mediaItem={item.mediaItem}
-                            onResolveMediaUrl={onResolveMediaUrl}
-                            className="w-full h-full object-cover"
-                            compact
-                          />
-                        </div>
-                      ) : item.kind === 'page' ? (
-                        <FileMarkdownOutlined className="text-base text-blue-500 shrink-0" />
-                      ) : (
-                        <DatabaseOutlined className="text-base text-amber-500 shrink-0" />
-                      )}
-                      <div className="min-w-0">
-                        <span
-                          onClick={() => {
-                            if (item.kind === 'media' && item.mediaItem) setInspectMediaItem(item.mediaItem);
-                            if (item.kind === 'page' && item.pageItem) onSelectFile(item.pageItem);
-                            if (item.kind === 'data' && item.dataItem && onSelectDataFile) onSelectDataFile(item.dataItem);
-                          }}
-                          className="font-medium hover:text-blue-600 cursor-pointer block truncate max-w-xs"
-                        >
-                          {item.title || item.name}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <Tag color={item.kind === 'page' ? 'blue' : item.kind === 'media' ? 'emerald' : 'orange'} className="font-mono text-[10px] uppercase border-none m-0">
-                        {item.extension}
-                      </Tag>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400 truncate max-w-xs">
-                      {item.path}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-400 text-[11px]">
-                      {formatBytes(item.size)}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      {item.kind === 'page' ? (
-                        <Tag color={item.isDraft ? 'warning' : 'success'} className="text-[10px] border-none m-0">
-                          {item.isDraft ? 'Draft' : 'Published'}
-                        </Tag>
-                      ) : item.kind === 'media' ? (
-                        <Button
-                          size="small"
-                          type="link"
-                          className="p-0 text-xs text-blue-500"
-                          onClick={() => {
-                            const shortcode = `{{< figure src="/${item.path.replace(/^static\//, '')}" title="${item.title}" >}}`;
-                            copyText(shortcode, 'Shortcode');
-                          }}
-                        >
-                          Copy Shortcode
-                        </Button>
-                      ) : (
-                        <span className="text-[11px] text-slate-400 font-mono">Hugo site.Data</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-4 text-right">
-                      <Space orientation="horizontal" size="small">
-                        <Tooltip title="View / Edit">
-                          <Button
-                            size="small"
-                            type="text"
-                            icon={item.kind === 'media' ? <EyeOutlined /> : <EditOutlined />}
-                            onClick={() => {
-                              if (item.kind === 'media' && item.mediaItem) setInspectMediaItem(item.mediaItem);
-                              if (item.kind === 'page' && item.pageItem) onSelectFile(item.pageItem);
-                              if (item.kind === 'data' && item.dataItem && onSelectDataFile) onSelectDataFile(item.dataItem);
-                            }}
-                          />
-                        </Tooltip>
-                        <Popconfirm
-                          title="Delete this file from repository?"
-                          onConfirm={async () => {
-                            if (item.kind === 'page' && item.pageItem) {
-                              await onDeleteFile(item.pageItem);
-                            } else if (item.kind === 'media' && item.mediaItem && onDeleteMedia) {
-                              await onDeleteMedia(item.mediaItem);
-                            } else if (item.kind === 'data' && item.dataItem && onDeleteDataFile) {
-                              await onDeleteDataFile(item.path, item.dataItem.sha, `delete: remove ${item.path}`);
-                            }
-                          }}
-                        >
-                          <Button size="small" type="text" danger icon={<DeleteOutlined />} />
-                        </Popconfirm>
-                      </Space>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 1: NEW FILE CREATOR (Pages, Data, Assets) */}
+      {/* Rename / Move Modal */}
       <Modal
+        open={Boolean(renameTarget)}
         title={
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <FileAddOutlined className="text-blue-600" />
-            <span>Create New Hugo File</span>
-          </div>
+          renameTarget?.mode === 'move'
+            ? `Move ${renameTarget.kind}: ${renameTarget.name}`
+            : `Rename ${renameTarget?.kind || 'item'}`
         }
-        open={newFileModalOpen}
-        onCancel={() => {
-          setNewFileModalOpen(false);
-          newFileForm.resetFields();
-        }}
-        onOk={() => newFileForm.submit()}
-        okText="Create & Save"
+        onOk={handleConfirmRenameOrMove}
+        onCancel={() => setRenameTarget(null)}
+        confirmLoading={renaming}
+        okText={renameTarget?.mode === 'move' ? 'Move' : 'Rename'}
         destroyOnHidden
       >
-        <Form
-          form={newFileForm}
-          layout="vertical"
-          onFinish={handleCreateNewFileSubmit}
-          initialValues={{
-            fileType: activeScope === 'media' && mediaEnabled ? 'asset' : activeScope === 'data' && dataEnabled ? 'data' : 'post',
-            targetFolder:
-              currentPath ||
-              (activeScope === 'data'
-                ? defaultDataPath
-                : activeScope === 'media'
-                ? defaultMediaPath
-                : schema?.pages[0]?.folder || `${defaultContentPath}/posts`),
-            archetype: schema?.pages[0]?.archetype || 'post',
-            dataFormat: 'yaml',
-            dataTemplate: 'list'
-          }}
-          className="pt-2"
-        >
-          <Form.Item name="fileType" label="File Kind" required>
+        <Form layout="vertical" size="small" className="pt-2">
+          {renameTarget?.mode === 'rename' ? (
+            <Form.Item label="New name">
+              <Input
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onPressEnter={handleConfirmRenameOrMove}
+                className="font-mono"
+                autoFocus
+              />
+            </Form.Item>
+          ) : (
+            <Form.Item
+              label="Destination folder"
+              extra="Pick an existing folder or type a new folder path (leave empty for root)."
+            >
+              <Select
+                showSearch
+                allowClear
+                value={renameValue || undefined}
+                onChange={(val) => setRenameValue(val || '')}
+                onSearch={(val) => setRenameValue(val)}
+                options={allDirectories.map((d) => ({
+                  value: d,
+                  label: d ? `/${d}` : '/ (Root)'
+                }))}
+                placeholder="Select or type folder path"
+                className="w-full font-mono"
+              />
+            </Form.Item>
+          )}
+        </Form>
+      </Modal>
+
+      {/* Inline Raw Editor Modal for layouts/config/data */}
+      <Modal
+        open={Boolean(rawModalItem)}
+        onCancel={() => setRawModalItem(null)}
+        width={780}
+        destroyOnHidden
+        title={
+          <Space size={8}>
+            <CodeOutlined />
+            <span>Raw editor</span>
+            <Text code className="text-xs">
+              {rawModalItem?.path}
+            </Text>
+          </Space>
+        }
+        footer={[
+          <Button
+            key="dl"
+            icon={<DownloadOutlined />}
+            onClick={() => rawModalItem && handleDownload(rawModalItem)}
+          >
+            Download
+          </Button>,
+          <Button key="cancel" onClick={() => setRawModalItem(null)}>
+            Cancel
+          </Button>,
+          <Button
+            key="save"
+            type="primary"
+            icon={<SaveOutlined />}
+            loading={savingRawModal}
+            onClick={handleSaveRawModal}
+          >
+            Save
+          </Button>
+        ]}
+      >
+        <textarea
+          value={rawModalText}
+          onChange={(e) => setRawModalText(e.target.value)}
+          spellCheck={false}
+          className="w-full h-[460px] p-3.5 rounded-md border border-slate-700 bg-slate-950 text-slate-100 font-mono text-xs leading-relaxed outline-none resize-y"
+        />
+      </Modal>
+
+      {/* Create New File Modal (with optional Template schema!) */}
+      <Modal
+        title="Create New File"
+        open={newFileModalOpen}
+        onCancel={() => setNewFileModalOpen(false)}
+        onOk={() => newFileForm.submit()}
+        okText="Create"
+        destroyOnHidden
+      >
+        <Form form={newFileForm} layout="vertical" size="small" onFinish={handleCreateNewFileSubmit} className="pt-2">
+          <Form.Item name="fileType" label="File type" rules={[{ required: true }]}>
             <Segmented
               block
               options={[
-                { label: 'Hugo Page/Post (.md)', value: 'post', icon: <FileMarkdownOutlined /> },
-                ...(dataEnabled
-                  ? [{ label: 'Data File (.yaml/.json)', value: 'data', icon: <DatabaseOutlined /> }]
-                  : []),
-                ...(mediaEnabled
-                  ? [{ label: 'Asset/SVG (.svg)', value: 'asset', icon: <PictureOutlined /> }]
-                  : [])
+                { label: 'Post', value: 'post' },
+                { label: 'Page', value: 'page' },
+                { label: 'Data', value: 'data' },
+                { label: 'Other', value: 'asset' }
               ]}
             />
           </Form.Item>
 
           <Form.Item
             noStyle
-            shouldUpdate={(prev, curr) => prev.fileType !== curr.fileType}
+            shouldUpdate={(prev, cur) => prev.fileType !== cur.fileType}
           >
             {({ getFieldValue }) => {
-              const fileType = getFieldValue('fileType');
-
-              if (fileType === 'post' || fileType === 'page') {
-                return (
-                  <>
-                    <Form.Item
-                      name="title"
-                      label="Document Title"
-                      rules={[{ required: true, message: 'Please enter title' }]}
-                    >
-                      <Input
-                        placeholder="e.g. Getting Started with Jamstack"
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          const slug = val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-                          newFileForm.setFieldsValue({ fileName: slug ? `${slug}.md` : '' });
-                        }}
+              const ft = getFieldValue('fileType');
+              return (
+                <>
+                  {(ft === 'post' || ft === 'page') && templateOptions.length > 0 && (
+                    <Form.Item name="templateSchemaId" label="Frontmatter template schema (optional)">
+                      <Select
+                        allowClear
+                        options={templateOptions}
+                        placeholder="Use default frontmatter"
                       />
                     </Form.Item>
-
-                    <Row gutter={12}>
-                      <Col span={14}>
-                        <Form.Item
-                          name="fileName"
-                          label="File Name (.md)"
-                          rules={[{ required: true, message: 'File name required' }]}
-                        >
-                          <Input placeholder="getting-started.md" addonAfter=".md" />
-                        </Form.Item>
-                      </Col>
-                      <Col span={10}>
-                        <Form.Item name="archetype" label="Schema / Archetype">
-                          <Select
-                            options={
-                              schema && schema.pages.length > 0
-                                ? schema.pages.map((p) => ({ label: p.name, value: p.archetype }))
-                                : [
-                                    { label: 'Post (Article)', value: 'post' },
-                                    { label: 'Page (Static)', value: 'page' },
-                                    { label: 'Doc (Reference)', value: 'doc' }
-                                  ]
-                            }
-                            onChange={(arch) => {
-                              const matched = schema?.pages.find((p) => p.archetype === arch);
-                              if (matched?.folder) {
-                                newFileForm.setFieldsValue({ targetFolder: matched.folder });
-                              }
-                            }}
-                          />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-                  </>
-                );
-              }
-
-              if (fileType === 'data') {
-                return (
-                  <>
-                    <Row gutter={12}>
-                      <Col span={14}>
-                        <Form.Item
-                          name="fileName"
-                          label="File Name"
-                          rules={[{ required: true, message: 'File name required' }]}
-                        >
-                          <Input placeholder="team or pricing" />
-                        </Form.Item>
-                      </Col>
-                      <Col span={10}>
-                        <Form.Item name="dataFormat" label="Data Format">
-                          <Select
-                            options={[
-                              { label: 'YAML (.yaml)', value: 'yaml' },
-                              { label: 'JSON (.json)', value: 'json' },
-                              { label: 'TOML (.toml)', value: 'toml' }
-                            ]}
-                          />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-
-                    <Form.Item name="dataTemplate" label="Preset Structure">
+                  )}
+                  {(ft === 'post' || ft === 'page') && (
+                    <Form.Item name="title" label="Title">
+                      <Input placeholder="My new article" />
+                    </Form.Item>
+                  )}
+                  {ft === 'data' && (
+                    <Form.Item name="dataFormat" label="Data format">
                       <Select
                         options={[
-                          { label: 'Array / List of Items', value: 'list' },
-                          { label: 'Key-Value Map', value: 'map' },
-                          { label: 'Team Directory Template', value: 'team' },
-                          { label: 'Product Features Template', value: 'features' }
+                          { label: 'YAML (.yaml)', value: 'yaml' },
+                          { label: 'JSON (.json)', value: 'json' },
+                          { label: 'TOML (.toml)', value: 'toml' }
                         ]}
                       />
                     </Form.Item>
-                  </>
-                );
-              }
-
-              return (
-                <Form.Item
-                  name="fileName"
-                  label="Asset File Name"
-                  rules={[{ required: true, message: 'File name required' }]}
-                >
-                  <Input placeholder="icon-banner.svg or notice.txt" />
-                </Form.Item>
+                  )}
+                </>
               );
             }}
           </Form.Item>
 
-          <Form.Item
-            name="targetFolder"
-            label="Target Directory"
-            help="Folder inside repository to save file into"
-          >
-            <Input placeholder="content/posts, static/images, data..." />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      {/* MODAL 2: NEW FOLDER CREATOR */}
-      <Modal
-        title={
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <FolderAddOutlined className="text-amber-500" />
-            <span>Create New Folder / Directory</span>
-          </div>
-        }
-        open={newFolderModalOpen}
-        onCancel={() => {
-          setNewFolderModalOpen(false);
-          newFolderForm.resetFields();
-        }}
-        onOk={() => newFolderForm.submit()}
-        okText="Create Folder"
-        destroyOnHidden
-      >
-        <Form
-          form={newFolderForm}
-          layout="vertical"
-          onFinish={handleCreateFolderSubmit}
-          className="pt-2"
-        >
-          <Form.Item
-            name="folderName"
-            label="Folder Name"
-            rules={[{ required: true, message: 'Please enter folder name' }]}
-            help="Alphanumeric slug, e.g. 'tutorials', 'illustrations', '2026'"
-          >
-            <Input placeholder="e.g. guides" autoFocus />
-          </Form.Item>
-
-          <Form.Item
-            name="parentFolder"
-            label="Parent Folder"
-            help="Where this new directory will be created"
-          >
+          <Form.Item name="targetFolder" label="Folder">
             <Select
               showSearch
-              options={[
-                { label: '/ (Root Directory)', value: '' },
-                ...allDirectories.map(d => ({ label: `/${d}`, value: d }))
-              ]}
+              allowClear
+              options={allDirectories.map((d) => ({ value: d, label: d ? `/${d}` : '/ (Root)' }))}
+              placeholder="content/posts"
             />
+          </Form.Item>
+
+          <Form.Item name="fileName" label="File name" rules={[{ required: true, message: 'Enter a filename' }]}>
+            <Input placeholder="my-new-page.md" className="font-mono" />
           </Form.Item>
         </Form>
       </Modal>
 
-      {/* MODAL 3: MEDIA UPLOADER (DRAG & DROP) */}
+      {/* Create Folder Modal */}
       <Modal
-        title={
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <CloudUploadOutlined className="text-emerald-500" />
-            <span>Upload Image or Asset</span>
-          </div>
-        }
+        title="Create New Folder"
+        open={newFolderModalOpen}
+        onCancel={() => setNewFolderModalOpen(false)}
+        onOk={() => newFolderForm.submit()}
+        okText="Create"
+        destroyOnHidden
+      >
+        <Form form={newFolderForm} layout="vertical" size="small" onFinish={handleCreateFolderSubmit} className="pt-2">
+          <Form.Item name="parentFolder" label="Parent folder">
+            <Select
+              showSearch
+              allowClear
+              options={allDirectories.map((d) => ({ value: d, label: d ? `/${d}` : '/ (Root)' }))}
+            />
+          </Form.Item>
+          <Form.Item name="folderName" label="Folder name" rules={[{ required: true }]}>
+            <Input placeholder="guides" className="font-mono" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Upload Media Modal */}
+      <Modal
+        title="Upload Media"
         open={uploadModalOpen}
         onCancel={() => {
           setUploadModalOpen(false);
           setUploadPendingFile(null);
         }}
         onOk={handleConfirmMediaUpload}
-        okText="Commit and Upload"
+        okText="Upload"
         confirmLoading={isUploading}
         okButtonProps={{ disabled: !uploadPendingFile }}
         destroyOnHidden
       >
-        <div className="space-y-4 pt-2">
+        <div className="space-y-3 pt-2">
           <Dragger
-            accept="image/*,.svg,.ico,.webp,.avif"
-            multiple={false}
-            showUploadList={false}
-            customRequest={() => {}}
+            accept="image/*,.svg"
+            maxCount={1}
+            beforeUpload={() => false}
             onChange={handleMediaFileChange}
-            className="p-4"
           >
             <p className="ant-upload-drag-icon">
-              <InboxOutlined className="text-3xl text-emerald-500" />
+              <InboxOutlined />
             </p>
-            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Click or drag image to this area to upload
-            </p>
-            <p className="text-[11px] text-slate-400">
-              Supports PNG, JPG, WebP, SVG, AVIF, GIF
-            </p>
+            <p className="ant-upload-text text-sm">Click or drag image here</p>
           </Dragger>
-
           {uploadPendingFile && (
-            <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex items-center gap-3">
-              <img
-                src={uploadPendingFile.base64}
-                alt="preview"
-                className="w-14 h-14 object-cover rounded border border-slate-200 dark:border-slate-700"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold truncate">{uploadPendingFile.name}</p>
-                <p className="text-[10px] text-slate-400 font-mono">
-                  Target: {currentPath || defaultMediaPath}/{uploadPendingFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')}
-                </p>
-              </div>
-            </div>
-          )}
-
-          <div>
-            <label className="text-xs font-medium text-slate-600 dark:text-slate-400 block mb-1">
-              Commit Message:
-            </label>
             <Input
+              size="small"
               value={uploadCommitMsg}
-              onChange={e => setUploadCommitMsg(e.target.value)}
-              className="text-xs font-mono"
+              onChange={(e) => setUploadCommitMsg(e.target.value)}
+              placeholder="Commit message"
             />
-          </div>
+          )}
         </div>
       </Modal>
 
-      {/* MODAL 4: NICE BIG IMAGE INSPECT / FULLSCREEN MODAL */}
+      {/* Media Preview Modal */}
       <Modal
         open={Boolean(inspectMediaItem)}
-        onCancel={() => {
-          setInspectMediaItem(null);
-          setInspectZoom(1);
-        }}
-        footer={null}
-        width={850}
+        onCancel={() => setInspectMediaItem(null)}
+        width={720}
         destroyOnHidden
-        title={
-          <div className="flex items-center justify-between pr-8">
-            <div className="flex items-center gap-2">
-              <PictureOutlined className="text-emerald-500" />
-              <span className="font-semibold text-sm">{inspectMediaItem?.name}</span>
-            </div>
-            <span className="text-xs font-mono text-slate-400">
-              {inspectMediaItem?.path}
-            </span>
-          </div>
-        }
+        title={inspectMediaItem?.name || 'Image preview'}
+        footer={[
+          <Button
+            key="zoom-out"
+            size="small"
+            icon={<ZoomOutOutlined />}
+            onClick={() => setInspectZoom((z) => Math.max(0.5, z - 0.25))}
+          />,
+          <Button
+            key="zoom-in"
+            size="small"
+            icon={<ZoomInOutlined />}
+            onClick={() => setInspectZoom((z) => Math.min(3, z + 0.25))}
+          />,
+          <Button
+            key="dl"
+            size="small"
+            icon={<DownloadOutlined />}
+            onClick={() =>
+              inspectMediaItem && downloadMediaAsset(inspectMediaItem.name, inspectMediaItem.url)
+            }
+          >
+            Download
+          </Button>,
+          <Popconfirm
+            key="del"
+            title="Delete this image?"
+            onConfirm={async () => {
+              if (inspectMediaItem && onDeleteMedia) {
+                await onDeleteMedia(inspectMediaItem);
+                setInspectMediaItem(null);
+              }
+            }}
+          >
+            <Button size="small" danger icon={<DeleteOutlined />}>
+              Delete
+            </Button>
+          </Popconfirm>,
+          <Button key="close" size="small" type="primary" onClick={() => setInspectMediaItem(null)}>
+            Close
+          </Button>
+        ]}
       >
         {inspectMediaItem && (
-          <div className="space-y-4 pt-2">
-            {/* BIG HIGH-RES IMAGE DISPLAY */}
-            <div className="relative w-full h-96 rounded-xl bg-slate-950 flex items-center justify-center overflow-hidden border border-slate-800">
-              <MediaPreviewImg
+          <div className="space-y-2">
+            <div className="max-h-[420px] overflow-auto flex items-center justify-center rounded border border-slate-200 dark:border-slate-700 bg-slate-950/90 p-3">
+              <img
                 src={inspectMediaItem.url}
                 alt={inspectMediaItem.name}
-                mediaItem={inspectMediaItem}
-                onResolveMediaUrl={onResolveMediaUrl}
-                style={{ transform: `scale(${inspectZoom})`, transition: 'transform 0.2s ease' }}
-                className="max-h-full max-w-full object-contain p-2"
-              />
-
-              {/* Zoom Controls Overlay */}
-              <div className="absolute bottom-3 right-3 flex items-center gap-1 bg-black/70 backdrop-blur-xs p-1 rounded-lg border border-white/10">
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<ZoomOutOutlined />}
-                  onClick={() => setInspectZoom(prev => Math.max(0.5, prev - 0.25))}
-                  className="text-white hover:text-blue-400"
-                />
-                <span className="text-[11px] font-mono text-white px-1">
-                  {Math.round(inspectZoom * 100)}%
-                </span>
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<ZoomInOutlined />}
-                  onClick={() => setInspectZoom(prev => Math.min(3, prev + 0.25))}
-                  className="text-white hover:text-blue-400"
-                />
-                <Button
-                  size="small"
-                  type="text"
-                  onClick={() => setInspectZoom(1)}
-                  className="text-[10px] text-white/80 hover:text-white px-1"
-                >
-                  Reset
-                </Button>
-              </div>
-            </div>
-
-            {/* QUICK EMBED & SHORTCODE GENERATOR */}
-            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60">
-              <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-2">
-                Hugo Jamstack Embed Snippets
-              </h4>
-              <Tabs
-                defaultActiveKey="shortcode"
-                size="small"
-                items={[
-                  {
-                    key: 'shortcode',
-                    label: 'Hugo Figure Shortcode',
-                    children: (
-                      <div className="flex items-center gap-2">
-                        <Input
-                          readOnly
-                          value={`{{< figure src="/${inspectMediaItem.path.replace(/^static\//, '')}" title="${inspectMediaItem.name}" alt="${inspectMediaItem.name}" >}}`}
-                          className="font-mono text-xs bg-white dark:bg-slate-950"
-                        />
-                        <Button
-                          icon={<CopyOutlined />}
-                          onClick={() => {
-                            const sc = `{{< figure src="/${inspectMediaItem.path.replace(/^static\//, '')}" title="${inspectMediaItem.name}" alt="${inspectMediaItem.name}" >}}`;
-                            copyText(sc, 'Hugo Shortcode');
-                          }}
-                        >
-                          Copy
-                        </Button>
-                      </div>
-                    )
-                  },
-                  {
-                    key: 'markdown',
-                    label: 'Markdown Syntax',
-                    children: (
-                      <div className="flex items-center gap-2">
-                        <Input
-                          readOnly
-                          value={`![${inspectMediaItem.name}](/${inspectMediaItem.path.replace(/^static\//, '')})`}
-                          className="font-mono text-xs bg-white dark:bg-slate-950"
-                        />
-                        <Button
-                          icon={<CopyOutlined />}
-                          onClick={() => {
-                            const md = `![${inspectMediaItem.name}](/${inspectMediaItem.path.replace(/^static\//, '')})`;
-                            copyText(md, 'Markdown Embed');
-                          }}
-                        >
-                          Copy
-                        </Button>
-                      </div>
-                    )
-                  },
-                  {
-                    key: 'asset-pipeline',
-                    label: 'Hugo Resource Pipeline',
-                    children: (
-                      <div className="flex items-center gap-2">
-                        <Input
-                          readOnly
-                          value={`{{ with resources.Get "${inspectMediaItem.path.replace(/^(static|assets)\//, '')}" }}{{ .RelPermalink }}{{ end }}`}
-                          className="font-mono text-xs bg-white dark:bg-slate-950"
-                        />
-                        <Button
-                          icon={<CopyOutlined />}
-                          onClick={() => {
-                            const pipe = `{{ with resources.Get "${inspectMediaItem.path.replace(/^(static|assets)\//, '')}" }}{{ .RelPermalink }}{{ end }}`;
-                            copyText(pipe, 'Asset Pipeline Snippet');
-                          }}
-                        >
-                          Copy
-                        </Button>
-                      </div>
-                    )
-                  },
-                  {
-                    key: 'html',
-                    label: 'HTML <img> Tag',
-                    children: (
-                      <div className="flex items-center gap-2">
-                        <Input
-                          readOnly
-                          value={`<img src="/${inspectMediaItem.path.replace(/^static\//, '')}" alt="${inspectMediaItem.name}" loading="lazy" />`}
-                          className="font-mono text-xs bg-white dark:bg-slate-950"
-                        />
-                        <Button
-                          icon={<CopyOutlined />}
-                          onClick={() => {
-                            const tag = `<img src="/${inspectMediaItem.path.replace(/^static\//, '')}" alt="${inspectMediaItem.name}" loading="lazy" />`;
-                            copyText(tag, 'HTML Tag');
-                          }}
-                        >
-                          Copy
-                        </Button>
-                      </div>
-                    )
-                  }
-                ]}
+                style={{ transform: `scale(${inspectZoom})`, transformOrigin: 'center' }}
+                className="max-h-[380px] object-contain transition-transform"
               />
             </div>
-
-            {/* METADATA & ACTIONS */}
-            <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-              <div className="flex items-center gap-3">
-                <span>Size: <strong className="text-slate-800 dark:text-slate-200">{formatBytes(inspectMediaItem.size)}</strong></span>
-                <span>SHA: <code className="font-mono text-[10px]">{inspectMediaItem.sha?.slice(0, 7)}</code></span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <a href={inspectMediaItem.url} target="_blank" rel="noopener noreferrer" download={inspectMediaItem.name}>
-                  <Button size="small" icon={<DownloadOutlined />}>
-                    Download
-                  </Button>
-                </a>
-                {onDeleteMedia && (
-                  <Popconfirm
-                    title="Delete this image asset from repository?"
-                    onConfirm={async () => {
-                      await onDeleteMedia(inspectMediaItem);
-                      setInspectMediaItem(null);
-                    }}
-                  >
-                    <Button size="small" danger icon={<DeleteOutlined />}>
-                      Delete Image
-                    </Button>
-                  </Popconfirm>
-                )}
-              </div>
-            </div>
+            <Text code className="text-[11px]">
+              /{inspectMediaItem.path}
+            </Text>
           </div>
         )}
       </Modal>

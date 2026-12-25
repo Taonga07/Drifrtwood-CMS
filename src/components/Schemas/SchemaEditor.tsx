@@ -34,10 +34,11 @@ import { RawFileEntry } from '../../utils/sidebarConfig';
 import { CmsConfigView } from '../CmsConfig/CmsConfigView';
 import { DataSchemaTab } from './DataSchemaTab';
 import { LayoutSchemaEditor } from './LayoutSchemaEditor';
+import { TemplateSchemaTab } from './TemplateSchemaTab';
 
 const { Title, Text } = Typography;
 
-export type SchemaEditorTab = 'data' | 'shortcode' | 'workspace';
+export type SchemaEditorTab = 'data' | 'shortcode' | 'templates' | 'workspace';
 
 interface SchemaEditorProps {
   schema: SiteSchemaBundle;
@@ -400,6 +401,29 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
                   onDraftChange={setDraft}
                   onSave={handleSaveShortcodeSchema}
                   onCreateFile={() => setCreateShortcodeOpen(true)}
+                />
+              )
+            },
+            {
+              key: 'templates',
+              label: (
+                <Space size={6}>
+                  <span>Templates</span>
+                  <Text type="secondary" className="tabular-nums" style={{ fontSize: 12 }}>
+                    {(schema.templates || []).length}
+                  </Text>
+                </Space>
+              ),
+              children: (
+                <TemplateSchemaTab
+                  templates={schema.templates || []}
+                  layoutFiles={layoutFiles}
+                  onSaveTemplates={(templates) =>
+                    onConfigSchemaChange({
+                      ...schema,
+                      templates
+                    })
+                  }
                 />
               )
             },

@@ -6,6 +6,7 @@ import {
   Button,
   Input,
   InputNumber,
+  Segmented,
   Switch,
   Select,
   Popconfirm,
@@ -14,6 +15,7 @@ import {
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
+  CodeOutlined,
   DeleteOutlined,
   CopyOutlined,
   EnterOutlined,
@@ -38,8 +40,11 @@ import {
 import { $createHugoShortcodeNode, $isHugoShortcodeNode } from './HugoShortcodeNode';
 import { LEXICAL_BLOCK_DRAG_MIME } from './LexicalBlockGutterPlugin';
 import { useLexicalSchemas, LexicalMediaEntry } from './LexicalSchemaContext';
+import { ShortcodeVisualRenderer, isRichVisualShortcode } from './ShortcodeVisualRenderer';
 import { useUserSettings } from '../../context/UserSettingsContext';
 import { HugoLayoutFile, SchemaFieldDef } from '../../types';
+import { validateFieldValue } from '../../utils/validation';
+import { findMatchingMedia, resolveMediaSrc } from '../../utils/path';
 
 const { TextArea } = Input;
 
@@ -65,52 +70,6 @@ function isMediaValue(key: string, value: string): boolean {
   return /(^|_)(src|image|img|avatar|photo|banner|cover|thumb|thumbnail|logo|poster)($|_)/.test(
     lower
   );
-}
-
-type MediaEntry = { name: string; url: string; path: string };
-
-function safeDecode(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-function findMatchingMedia(rawSrc: string, availableMedia: LexicalMediaEntry[]): LexicalMediaEntry | undefined {
-  const cleaned = rawSrc.trim().replace(/^["']|["']$/g, '');
-  if (!cleaned) return undefined;
-  const withoutQuery = cleaned.split(/[?#]/)[0];
-  const normalized = safeDecode(withoutQuery)
-    .replace(/\\/g, '/')
-    .replace(/^\.?\//, '')
-    .toLowerCase();
-  const strippedCandidate = normalized.replace(/^(static|assets|public)\//, '');
-  const baseName = normalized.split('/').pop() || normalized;
-
-  return (
-    availableMedia.find((m) => m.path.replace(/\\/g, '/').toLowerCase() === normalized) ||
-    availableMedia.find((m) => {
-      const mp = m.path.replace(/\\/g, '/').toLowerCase().replace(/^(static|assets|public)\//, '');
-      return mp === normalized || mp === strippedCandidate;
-    }) ||
-    availableMedia.find((m) => {
-      const mp = m.path.replace(/\\/g, '/').toLowerCase();
-      return mp.endsWith(`/${strippedCandidate}`) || mp.endsWith(`/${normalized}`);
-    }) ||
-    availableMedia.find((m) => m.name.toLowerCase() === baseName)
-  );
-}
-
-function resolveMediaSrc(rawSrc: string, availableMedia: LexicalMediaEntry[]): string {
-  const cleaned = rawSrc.trim().replace(/^["']|["']$/g, '');
-  if (!cleaned) return '';
-  if (/^(https?:|data:|blob:|\/\/)/i.test(cleaned)) {
-    return cleaned;
-  }
-  const matched = findMatchingMedia(cleaned, availableMedia);
-  if (matched?.url) return matched.url;
-  return cleaned;
 }
 
 const MediaChipThumb: React.FC<{
@@ -309,6 +268,7 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
   const { message } = App.useApp();
   const {
     layoutFiles,
+    dataFiles,
     availableMedia,
     currentFilePath,
     onResolveMediaUrl,
@@ -318,7 +278,11 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
 
   const isNested = depth > 0 || Boolean(onRawChange);
   const [parsed, setParsed] = useState<ParsedHugoShortcode>(() => parseHugoShortcode(raw));
-  const [isRawMode, setIsRawMode] = useState(false);
+  const [blockMode, setBlockMode] = useState<'preview' | 'edit' | 'raw'>(() =>
+    isRichVisualShortcode(parseHugoShortcode(raw).name) ? 'preview' : 'edit'
+  );
+  const isRawMode = blockMode === 'raw';
+  const isPreviewMode = blockMode === 'preview';
   const [rawInput, setRawInput] = useState(raw);
   const [copied, setCopied] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -482,8 +446,9 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
 
   const handleRawApply = () => {
     persistRaw(rawInput);
-    setParsed(parseHugoShortcode(rawInput));
-    setIsRawMode(false);
+    const nextParsed = parseHugoShortcode(rawInput);
+    setParsed(nextParsed);
+    setBlockMode(isRichVisualShortcode(nextParsed.name) ? 'preview' : 'edit');
     message.success('Block updated');
   };
 
@@ -577,6 +542,7 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
 
   const renderSchemaParam = (param: SchemaFieldDef) => {
     const currentVal = parsed.args[param.key] !== undefined ? parsed.args[param.key] : param.defaultValue;
+    const validationError = validateFieldValue(param, currentVal);
     const setParam = (val: any) => {
       const nextArgs = { ...parsed.args };
       if (val === '' || val === undefined || val === null) delete nextArgs[param.key];
@@ -584,10 +550,19 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
       commitStructuredUpdate({ args: nextArgs });
     };
 
+    const errorFooter = validationError ? (
+      <div className="text-[10px] text-rose-500 mt-0.5">{validationError}</div>
+    ) : param.pattern ? (
+      <div className="text-[10px] text-slate-400 font-mono mt-0.5">/{param.pattern}/</div>
+    ) : null;
+
     if (param.type === 'boolean') {
       return (
         <div key={param.key} className="flex items-center justify-between gap-2 py-1">
-          <span className="text-xs text-slate-600 dark:text-slate-300">{param.label}</span>
+          <span className="text-xs text-slate-600 dark:text-slate-300">
+            {param.label}
+            {param.required && <span className="text-rose-500 ml-0.5">*</span>}
+          </span>
           <Switch
             size="small"
             checked={currentVal === true || currentVal === 'true'}
@@ -600,13 +575,18 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
     if (param.type === 'number') {
       return (
         <div key={param.key}>
-          <label className="block text-[11px] font-medium text-slate-500 mb-0.5">{param.label}</label>
+          <label className="block text-[11px] font-medium text-slate-500 mb-0.5">
+            {param.label}
+            {param.required && <span className="text-rose-500 ml-0.5">*</span>}
+          </label>
           <InputNumber
             size="small"
             className="w-full"
+            status={validationError ? 'error' : undefined}
             value={currentVal !== undefined && currentVal !== '' ? Number(currentVal) : undefined}
             onChange={(val) => setParam(val ?? '')}
           />
+          {errorFooter}
         </div>
       );
     }
@@ -614,15 +594,20 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
     if (param.type === 'select') {
       return (
         <div key={param.key}>
-          <label className="block text-[11px] font-medium text-slate-500 mb-0.5">{param.label}</label>
+          <label className="block text-[11px] font-medium text-slate-500 mb-0.5">
+            {param.label}
+            {param.required && <span className="text-rose-500 ml-0.5">*</span>}
+          </label>
           <Select
             size="small"
             className="w-full"
             allowClear
+            status={validationError ? 'error' : undefined}
             value={currentVal !== undefined ? String(currentVal) : undefined}
             onChange={(val) => setParam(val || '')}
             options={(param.options || []).map((o) => ({ label: o, value: o }))}
           />
+          {errorFooter}
         </div>
       );
     }
@@ -630,14 +615,19 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
     if (param.type === 'text') {
       return (
         <div key={param.key} className="sm:col-span-2">
-          <label className="block text-[11px] font-medium text-slate-500 mb-0.5">{param.label}</label>
+          <label className="block text-[11px] font-medium text-slate-500 mb-0.5">
+            {param.label}
+            {param.required && <span className="text-rose-500 ml-0.5">*</span>}
+          </label>
           <TextArea
             rows={2}
+            status={validationError ? 'error' : undefined}
             value={currentVal !== undefined ? String(currentVal) : ''}
             onChange={(e) => setParam(e.target.value)}
             placeholder={param.description || param.key}
             className="text-xs"
           />
+          {errorFooter}
         </div>
       );
     }
@@ -646,15 +636,20 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
       const mediaStr = currentVal !== undefined ? String(currentVal) : '';
       return (
         <div key={param.key} className="sm:col-span-2 space-y-1.5">
-          <label className="block text-[11px] font-medium text-slate-500">{param.label}</label>
+          <label className="block text-[11px] font-medium text-slate-500">
+            {param.label}
+            {param.required && <span className="text-rose-500 ml-0.5">*</span>}
+          </label>
           <Input
             size="small"
+            status={validationError ? 'error' : undefined}
             prefix={<PictureOutlined className="text-slate-400" />}
             value={mediaStr}
             onChange={(e) => setParam(e.target.value)}
             placeholder="/images/photo.png"
             className="font-mono text-xs"
           />
+          {errorFooter}
           {renderMediaPreview(mediaStr, param.label)}
           {availableMedia.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
@@ -678,14 +673,19 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
     const strVal = currentVal !== undefined ? String(currentVal) : '';
     return (
       <div key={param.key}>
-        <label className="block text-[11px] font-medium text-slate-500 mb-0.5">{param.label}</label>
+        <label className="block text-[11px] font-medium text-slate-500 mb-0.5">
+          {param.label}
+          {param.required && <span className="text-rose-500 ml-0.5">*</span>}
+        </label>
         <Input
           size="small"
+          status={validationError ? 'error' : undefined}
           value={strVal}
           onChange={(e) => setParam(e.target.value)}
           placeholder={param.description || param.key}
           className="text-xs"
         />
+        {errorFooter}
         {isMediaValue(param.key, strVal) && <div className="mt-1.5">{renderMediaPreview(strVal, param.label)}</div>}
       </div>
     );
@@ -848,13 +848,29 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
             spellCheck={false}
           />
           <div className="flex justify-end gap-2">
-            <Button size="small" onClick={() => setIsRawMode(false)}>
+            <Button size="small" onClick={() => setBlockMode('edit')}>
               Cancel
             </Button>
             <Button size="small" type="primary" onClick={handleRawApply}>
               Apply
             </Button>
           </div>
+        </div>
+      );
+    }
+
+    if (isPreviewMode) {
+      return (
+        <div className="select-text">
+          <ShortcodeVisualRenderer
+            name={parsed.name}
+            args={parsed.args}
+            positionalArgs={parsed.positionalArgs}
+            body={parsed.body}
+            dataFiles={dataFiles}
+            availableMedia={availableMedia}
+            isDark={isDark}
+          />
         </div>
       );
     }
@@ -1075,15 +1091,17 @@ export const HugoShortcodeBlock: React.FC<HugoShortcodeBlockProps> = ({
               aria-label="Move shortcode down"
             />
           </Tooltip>
-          <Tooltip title={isRawMode ? 'Block view' : 'Raw syntax'}>
-            <Button
-              size="small"
-              type={isRawMode ? 'primary' : 'text'}
-              icon={isRawMode ? <EyeOutlined /> : <EditOutlined />}
-              onClick={() => setIsRawMode(!isRawMode)}
-              className="text-xs h-6 px-1.5"
-            />
-          </Tooltip>
+          <Segmented
+            size="small"
+            value={blockMode}
+            onChange={(val) => setBlockMode(val as 'preview' | 'edit' | 'raw')}
+            options={[
+              { value: 'preview', icon: <EyeOutlined />, title: 'Preview' },
+              { value: 'edit', icon: <EditOutlined />, title: 'Edit fields' },
+              { value: 'raw', icon: <CodeOutlined />, title: 'Raw syntax' }
+            ]}
+            className="mr-1"
+          />
           <Tooltip title="Copy snippet">
             <Button
               size="small"

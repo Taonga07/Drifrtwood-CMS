@@ -26,13 +26,9 @@ import {
 } from '@ant-design/icons';
 import { useUserSettings } from '../../context/UserSettingsContext';
 import {
-  GitHubRepo,
-  GitHubBranch,
-  GitHubUser,
   EditorFontFamily,
   EditorFontSize,
   EditorLineHeight,
-  ShortcodeBlockStyle,
   EditorWidth
 } from '../../types';
 import {
@@ -45,21 +41,9 @@ export interface UserSettingsModalProps {
   open: boolean;
   onClose: () => void;
   defaultTab?: string;
-  selectedRepo?: GitHubRepo | null;
-  selectedBranch?: string;
-  repos?: GitHubRepo[];
-  branches?: GitHubBranch[];
-  onSelectRepo?: (repoFullName: string) => void;
-  onSelectBranch?: (branchName: string) => void;
-  loadingRepo?: boolean;
-  currentUser?: GitHubUser | null;
   deviceCredentials?: DeviceCredentials | null;
   onCredentialsUpdated?: (creds: DeviceCredentials | null) => void;
-  onOpenLinkAccounts?: () => void;
   onLogout?: () => Promise<void>;
-  configRaw?: string;
-  configPath?: string;
-  onSaveConfig?: (path: string, content: string, message: string) => Promise<void>;
 }
 
 const ACCENT_COLORS = [
@@ -77,8 +61,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   defaultTab = 'credentials',
   deviceCredentials,
   onCredentialsUpdated,
-  onLogout,
-  configRaw = ''
+  onLogout
 }) => {
   const {
     settings,
@@ -90,11 +73,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   } = useUserSettings();
 
   const { message } = App.useApp();
-  const [activeTab, setActiveTab] = useState<string>(
-    defaultTab === 'repo' || defaultTab === 'config' || defaultTab === 'preview'
-      ? 'credentials'
-      : defaultTab
-  );
+  const [activeTab, setActiveTab] = useState<string>(defaultTab || 'credentials');
 
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [authorNameInput, setAuthorNameInput] = useState('');
@@ -103,11 +82,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
   useEffect(() => {
     if (open) {
-      if (defaultTab && defaultTab !== 'repo' && defaultTab !== 'config' && defaultTab !== 'preview') {
-        setActiveTab(defaultTab);
-      } else {
-        setActiveTab('credentials');
-      }
+      setActiveTab(defaultTab || 'credentials');
       const hasRealToken = Boolean(deviceCredentials?.githubToken && !deviceCredentials?.isDemo);
       setApiKeyInput(hasRealToken ? deviceCredentials?.githubToken || '' : '');
       setAuthorNameInput(
@@ -120,7 +95,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         deviceCredentials?.commitAuthorEmail || deviceCredentials?.githubUser?.email || ''
       );
     }
-  }, [open, defaultTab, configRaw, deviceCredentials]);
+  }, [open, defaultTab, deviceCredentials]);
 
   const handleSaveCredentials = async () => {
     const cleanToken = apiKeyInput.trim();

@@ -6,6 +6,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -27,6 +28,7 @@ import {
   RightOutlined
 } from '@ant-design/icons';
 import { BlockSchemaDef, HugoLayoutFile, SchemaFieldDef } from '../../types';
+import { ShortcodeVisualRenderer } from '../LexicalEditor/ShortcodeVisualRenderer';
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -85,7 +87,8 @@ export const LexicalBlockPreviewModal: React.FC<LexicalBlockPreviewModalProps> =
   const [bodyText, setBodyText] = useState(
     'This is sample body content inside the block.'
   );
-  const [rawMode, setRawMode] = useState(false);
+  const [previewMode, setPreviewMode] = useState<'preview' | 'form' | 'raw'>('preview');
+  const rawMode = previewMode === 'raw';
   const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
@@ -95,7 +98,7 @@ export const LexicalBlockPreviewModal: React.FC<LexicalBlockPreviewModalProps> =
       seeded[p.key] = sampleValueForField(p);
     }
     setValues(seeded);
-    setRawMode(false);
+    setPreviewMode('preview');
     setCollapsed(false);
   }, [open, file.path]);
 
@@ -338,14 +341,18 @@ export const LexicalBlockPreviewModal: React.FC<LexicalBlockPreviewModalProps> =
                   )}
                 </Space>
 
-                <Space size={2}>
-                  <Button size="small" type="text" icon={<CopyOutlined style={{ fontSize: 12 }} />} />
-                  <Button
+                <Space size={4}>
+                  <Segmented
                     size="small"
-                    type={rawMode ? 'primary' : 'text'}
-                    icon={rawMode ? <EditOutlined style={{ fontSize: 12 }} /> : <CodeOutlined style={{ fontSize: 12 }} />}
-                    onClick={() => setRawMode((v) => !v)}
+                    value={previewMode}
+                    onChange={(val) => setPreviewMode(val as 'preview' | 'form' | 'raw')}
+                    options={[
+                      { value: 'preview', icon: <EyeOutlined />, label: 'Preview' },
+                      { value: 'form', icon: <EditOutlined />, label: 'Fields' },
+                      { value: 'raw', icon: <CodeOutlined />, label: 'Raw' }
+                    ]}
                   />
+                  <Button size="small" type="text" icon={<CopyOutlined style={{ fontSize: 12 }} />} />
                   <Button size="small" type="text" icon={<EnterOutlined style={{ fontSize: 12 }} />} />
                   <Button size="small" type="text" danger icon={<DeleteOutlined style={{ fontSize: 12 }} />} />
                 </Space>
@@ -360,6 +367,19 @@ export const LexicalBlockPreviewModal: React.FC<LexicalBlockPreviewModalProps> =
                       autoSize={{ minRows: 2, maxRows: 8 }}
                       className="font-mono"
                       style={{ fontSize: 12 }}
+                    />
+                  ) : previewMode === 'preview' ? (
+                    <ShortcodeVisualRenderer
+                      name={file.name}
+                      args={Object.fromEntries(
+                        Object.entries(values).map(([k, v]) => [k, String(v ?? '')])
+                      )}
+                      body={
+                        subShortcodes.length > 0
+                          ? subShortcodes.map((sc) => `{{< ${sc} title="Sample ${sc}" >}}Sample content{{< /${sc} >}}`).join('\n')
+                          : bodyText
+                      }
+                      isDark={isDark}
                     />
                   ) : (
                     <Flex vertical gap={12}>

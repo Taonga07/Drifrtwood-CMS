@@ -157,7 +157,7 @@ export const ConnectedWebsitesList: React.FC<ConnectedWebsitesListProps> = ({
         <Space size={8}>
           <Text strong>{name}</Text>
           {activeSiteId === site.id && (
-            <Tag color="processing" bordered={false} style={{ margin: 0 }}>
+            <Tag color="processing" variant="filled" style={{ margin: 0 }}>
               Active
             </Tag>
           )}
@@ -269,17 +269,7 @@ export const ConnectedWebsitesList: React.FC<ConnectedWebsitesListProps> = ({
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={websites.length === 0 ? 'No websites yet.' : 'No matching websites.'}
-          >
-            {websites.length === 0 && (
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => openAddModal(hasGithubKey ? 'github_repo' : 'local_folder')}
-              >
-                Add website
-              </Button>
-            )}
-          </Empty>
+          />
         </Card>
       ) : viewMode === 'grid' ? (
         <Row gutter={[16, 16]}>
@@ -304,7 +294,7 @@ export const ConnectedWebsitesList: React.FC<ConnectedWebsitesListProps> = ({
                             {site.name}
                           </Text>
                           {isActive && (
-                            <Tag color="processing" bordered={false} style={{ margin: 0 }}>
+                            <Tag color="processing" variant="filled" style={{ margin: 0 }}>
                               Active
                             </Tag>
                           )}

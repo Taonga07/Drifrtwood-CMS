@@ -526,7 +526,6 @@ export const EditorialDashboard: React.FC<EditorialDashboardProps> = ({
                 files={files}
                 commitVersion={commitVersion}
                 onSwitchBranch={onSwitchBranch}
-                onOpenNewBranch={openNewBranchModal}
                 onMergeToMain={onMergeToMain}
                 onDeleteBranch={onDeleteBranch}
                 onSelectFile={onSelectFile}
@@ -548,7 +547,6 @@ export const EditorialDashboard: React.FC<EditorialDashboardProps> = ({
               <Flex vertical gap={16}>
                 <LocalChangesPanel
                   localChanges={localChanges}
-                  onOpenCommitModal={openCommitModal}
                   onDiscardPaths={onDiscardLocalChanges ? handleDiscardPaths : undefined}
                   onOpenFile={openFileInEditor}
                   discarding={discarding}

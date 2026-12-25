@@ -3,7 +3,7 @@ import { Modal, Typography, Button, message, Alert } from 'antd';
 import { CopyOutlined, CodeOutlined } from '@ant-design/icons';
 import { generateHugoSnippet } from '../../services/dataParser';
 
-const { Text, Paragraph } = Typography;
+const { Text } = Typography;
 
 interface HugoSnippetModalProps {
   open: boolean;
