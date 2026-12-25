@@ -70,9 +70,9 @@ export const LocalChangesPanel: React.FC<LocalChangesPanelProps> = ({
       extra={
         localChanges.length > 0 && onDiscardPaths ? (
           <Popconfirm
-            title={`Undo all ${localChanges.length} staged change(s)?`}
+            title={`Discard all ${localChanges.length} staged change(s)?`}
             description="All staged edits will revert to the last commit."
-            okText="Undo all"
+            okText="Discard all"
             okButtonProps={{ danger: true }}
             onConfirm={() => onDiscardPaths(allPaths)}
           >
@@ -82,7 +82,7 @@ export const LocalChangesPanel: React.FC<LocalChangesPanelProps> = ({
               icon={<DeleteOutlined />}
               loading={discarding}
             >
-              Undo all
+              Discard all
             </Button>
           </Popconfirm>
         ) : undefined

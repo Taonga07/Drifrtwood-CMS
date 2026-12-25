@@ -105,6 +105,8 @@ function AppContent() {
   >(undefined);
   const [selectedFile, setSelectedFile] = useState<HugoFile | null>(null);
   const [selectedFileMode, setSelectedFileMode] = useState<'visual' | 'raw'>('visual');
+  const [editorHeaderLeft, setEditorHeaderLeft] = useState<HTMLDivElement | null>(null);
+  const [editorHeaderRight, setEditorHeaderRight] = useState<HTMLDivElement | null>(null);
   const [editingDataFile, setEditingDataFile] = useState<HugoDataFile | null>(null);
   const [dataEditorInitialMode, setDataEditorInitialMode] = useState<'visual' | 'raw'>('visual');
   const [siteSchema, setSiteSchema] = useState<SiteSchemaBundle>(() =>
@@ -1441,10 +1443,6 @@ function AppContent() {
           setCurrentView('sites');
         }}
         onSelectWebsite={(site) => handleSelectWebsite(site)}
-        onOpenAddWebsite={() => {
-          setCreateWebsiteInitialTab(undefined);
-          setIsCreateWebsiteModalOpen(true);
-        }}
         onSwitchBranch={handleBranchChange}
         onOpenCreateBranch={() => {
           setNewBranchInput('');
@@ -1452,6 +1450,9 @@ function AppContent() {
         }}
         onOpenSettings={openSettingsModal}
         onLogout={handleLogout}
+        isEditing={Boolean(selectedFile)}
+        onEditorLeftSlot={setEditorHeaderLeft}
+        onEditorRightSlot={setEditorHeaderRight}
       />
 
       {selectedFile ? (
@@ -1460,8 +1461,9 @@ function AppContent() {
             file={selectedFile}
             initialEditorMode={selectedFileMode}
             branch={auth.selectedBranch}
+            headerLeftTarget={editorHeaderLeft}
+            headerRightTarget={editorHeaderRight}
             onSave={handleSaveFile}
-            onCommit={handleCommitSingleFile}
             onClose={() => setSelectedFile(null)}
             onNavigateDashboard={() => {
               setSelectedFile(null);
@@ -1630,7 +1632,6 @@ function AppContent() {
                         authorName={getCommitAuthor().name}
                         onSelectFile={setSelectedFile}
                         onSwitchBranch={handleBranchChange}
-                        onCreateBranch={handleCreateBranchDirect}
                         onDeleteBranch={handleDeleteBranch}
                         onMergeToMain={handleMergeToMain}
                         onPublishDraftFile={handlePublishDraftFile}
@@ -1739,11 +1740,10 @@ function AppContent() {
         defaultTab={settingsModalTab}
         deviceCredentials={deviceCredentials}
         onCredentialsUpdated={handleCredentialsUpdated}
-        onLogout={handleLogout}
       />
 
       <Modal
-        title="Create New Branch"
+        title="New branch"
         open={isCreateBranchModalOpen}
         onOk={handleConfirmCreateBranch}
         onCancel={() => {

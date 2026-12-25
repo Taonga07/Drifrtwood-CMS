@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   App,
+  Badge,
   Button,
   Card,
   Flex,
@@ -25,10 +26,13 @@ import {
   SiteSchemaBundle
 } from '../../types';
 import {
+  inferSchemaFromLayoutFile,
   parseDataSchemaFromFileContent,
+  stripJsonSchemaKey,
   writeDataSchemaToFileContent,
   writeSchemaToFileContent
 } from '../../services/fileSchemaParser';
+import { inferDataSchemaFromSample } from '../../services/schemaService';
 import { isHugoConfigPath } from '../../services/hugoConfigSchema';
 import { RawFileEntry } from '../../utils/sidebarConfig';
 import { CmsConfigView } from '../CmsConfig/CmsConfigView';
@@ -122,6 +126,72 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
     () => layoutFiles.filter((f) => f.kind === 'shortcode'),
     [layoutFiles]
   );
+
+  const missingDataCount = useMemo(
+    () =>
+      effectiveDataFiles.filter((df) => {
+        const meta = parseDataSchemaFromFileContent(df.raw, df.path);
+        return meta.supportsInline && !meta.hasSchema;
+      }).length,
+    [effectiveDataFiles]
+  );
+
+  const missingShortcodeCount = useMemo(
+    () => shortcodes.filter((sc) => !sc.hasSchema).length,
+    [shortcodes]
+  );
+
+  const handleAutoGenerateMissingData = async () => {
+    const targets = effectiveDataFiles.filter((df) => {
+      const meta = parseDataSchemaFromFileContent(df.raw, df.path);
+      return meta.supportsInline && !meta.hasSchema;
+    });
+    if (targets.length === 0) return;
+    let count = 0;
+    for (const df of targets) {
+      const inferred = inferDataSchemaFromSample(df.path, stripJsonSchemaKey(df.parsed));
+      const def: BlockSchemaDef = {
+        label: inferred.label,
+        description: '',
+        mode: inferred.mode,
+        params: inferred.fields
+      };
+      const nextRaw = writeDataSchemaToFileContent(df.raw, df.path, def);
+      await onSaveDataFile(
+        df.path,
+        nextRaw,
+        `chore(schema): auto-generate schema for ${df.path}`,
+        false,
+        df.sha
+      );
+      count++;
+    }
+    message.success(`Auto-generated ${count} data schema(s)`);
+  };
+
+  const handleAutoGenerateMissingShortcodes = async () => {
+    const targets = shortcodes.filter((sc) => !sc.hasSchema);
+    if (targets.length === 0) return;
+    let count = 0;
+    for (const sc of targets) {
+      const inferred = inferSchemaFromLayoutFile(sc);
+      const hasBody = inferred.selfClosing === false;
+      const def: BlockSchemaDef = {
+        label: sc.name.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        description: '',
+        selfClosing: !hasBody,
+        options: { editable: true, allowBodyEdit: hasBody },
+        params: inferred.params
+      };
+      await onSaveLayoutFile(
+        sc.path,
+        writeSchemaToFileContent(sc.raw, sc.path, def),
+        `chore(schema): auto-generate schema for ${sc.path}`
+      );
+      count++;
+    }
+    message.success(`Auto-generated ${count} shortcode schema(s)`);
+  };
 
   useEffect(() => {
     if (activeTab !== 'shortcode') return;
@@ -332,9 +402,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
     <Card size="small" className="min-w-0 overflow-hidden" styles={{ body: { padding: '14px 16px' } }}>
       <Flex vertical gap={8} className="min-w-0">
         <Flex justify="space-between" align="center" gap={12} wrap>
-          <Title level={4} style={{ margin: 0 }}>
-            Schemas
-          </Title>
+          <div>
+            <Title level={4} style={{ margin: 0 }}>
+              Schemas
+            </Title>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              Define fields, validation, and live editor previews for your site content.
+            </Text>
+          </div>
           <Space size="small" wrap>
             <input
               ref={importInputRef}
@@ -369,6 +444,9 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
                   <Text type="secondary" className="tabular-nums" style={{ fontSize: 12 }}>
                     {effectiveDataFiles.length}
                   </Text>
+                  {missingDataCount > 0 && (
+                    <Badge count={missingDataCount} size="small" color="#d97706" />
+                  )}
                 </Space>
               ),
               children: (
@@ -376,6 +454,9 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
                   dataFiles={effectiveDataFiles}
                   dataPath={schema.config.dataPath || 'data'}
                   onSaveDataFile={onSaveDataFile}
+                  onAutoGenerateAll={
+                    missingDataCount > 0 ? handleAutoGenerateMissingData : undefined
+                  }
                 />
               )
             },
@@ -387,6 +468,9 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
                   <Text type="secondary" className="tabular-nums" style={{ fontSize: 12 }}>
                     {shortcodes.length}
                   </Text>
+                  {missingShortcodeCount > 0 && (
+                    <Badge count={missingShortcodeCount} size="small" color="#d97706" />
+                  )}
                 </Space>
               ),
               children: (
@@ -401,6 +485,9 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
                   onDraftChange={setDraft}
                   onSave={handleSaveShortcodeSchema}
                   onCreateFile={() => setCreateShortcodeOpen(true)}
+                  onAutoGenerateAll={
+                    missingShortcodeCount > 0 ? handleAutoGenerateMissingShortcodes : undefined
+                  }
                 />
               )
             },
@@ -418,6 +505,7 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
                 <TemplateSchemaTab
                   templates={schema.templates || []}
                   layoutFiles={layoutFiles}
+                  files={files}
                   onSaveTemplates={(templates) =>
                     onConfigSchemaChange({
                       ...schema,

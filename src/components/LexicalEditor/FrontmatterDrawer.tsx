@@ -10,7 +10,10 @@ import {
   Space,
   Divider,
   Row,
-  Col
+  Col,
+  Tag,
+  Typography,
+  theme
 } from 'antd';
 import { SaveOutlined, PlusOutlined, DeleteOutlined, CloseOutlined } from '@ant-design/icons';
 import {
@@ -330,33 +333,43 @@ export const FrontmatterDrawer: React.FC<FrontmatterDrawerProps> = ({
     </Form>
   );
 
+  const { token } = theme.useToken();
+
+  const headerTitle = (
+    <Space size={6} className="min-w-0">
+      <span style={{ fontWeight: 600 }}>Frontmatter</span>
+      {pageSchema && (
+        <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
+          · {pageSchema.name}
+        </Typography.Text>
+      )}
+      <Tag variant="filled" style={{ margin: 0, fontSize: 10, fontFamily: 'monospace', textTransform: 'uppercase' }}>
+        {format}
+      </Tag>
+    </Space>
+  );
+
+  const saveButton = (
+    <Button type="primary" size="small" icon={<SaveOutlined />} onClick={handleSave}>
+      Save
+    </Button>
+  );
+
   if (variant === 'panel') {
     if (!open) return null;
     return (
       <div className="flex flex-col h-full">
         <div
-          className={`flex items-center justify-between px-4 py-3 border-b shrink-0 ${
-            isDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50'
-          }`}
+          className="flex items-center justify-between px-4 py-3 shrink-0"
+          style={{
+            backgroundColor: token.colorFillAlter,
+            borderBottom: `1px solid ${token.colorBorderSecondary}`
+          }}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-semibold text-sm">Frontmatter</span>
-            {pageSchema && (
-              <span className="text-xs text-slate-500 truncate">· {pageSchema.name}</span>
-            )}
-            <span
-              className={`text-[10px] px-1.5 py-0.5 rounded uppercase font-mono shrink-0 ${
-                isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-200/70 text-slate-600'
-              }`}
-            >
-              {format}
-            </span>
-          </div>
+          <div className="min-w-0">{headerTitle}</div>
           <Space size="small">
-            <Button type="primary" size="small" icon={<SaveOutlined />} onClick={handleSave}>
-              Apply
-            </Button>
-            <Button type="text" size="small" icon={<CloseOutlined />} onClick={onClose} />
+            {saveButton}
+            <Button type="text" size="small" icon={<CloseOutlined />} onClick={onClose} aria-label="Close" />
           </Space>
         </div>
 
@@ -367,27 +380,13 @@ export const FrontmatterDrawer: React.FC<FrontmatterDrawerProps> = ({
 
   return (
     <Drawer
-      title={
-        <Space>
-          <span>Frontmatter</span>
-          {pageSchema && (
-            <span className="text-xs font-normal text-slate-500">· {pageSchema.name}</span>
-          )}
-          <span className="text-[11px] px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded uppercase font-mono">
-            {format}
-          </span>
-        </Space>
-      }
+      title={headerTitle}
       placement="right"
       size="large"
       forceRender
       open={open}
       onClose={onClose}
-      extra={
-        <Button type="primary" size="small" icon={<SaveOutlined />} onClick={handleSave}>
-          Apply
-        </Button>
-      }
+      extra={saveButton}
     >
       {formContent}
     </Drawer>

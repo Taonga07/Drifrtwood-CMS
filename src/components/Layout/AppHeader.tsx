@@ -1,12 +1,10 @@
 import React, { useMemo } from 'react';
-import { Button, Dropdown, Flex, Layout, Switch, Typography, theme } from 'antd';
+import { Button, Divider, Dropdown, Flex, Layout, Switch, Typography, theme } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   BranchesOutlined,
   CheckOutlined,
   DownOutlined,
-  GlobalOutlined,
-  LinkOutlined,
   LogoutOutlined,
   MoonOutlined,
   PlusOutlined,
@@ -30,11 +28,13 @@ interface AppHeaderProps {
   accountLabel: string;
   onGoHome: () => void;
   onSelectWebsite: (site: ConnectedWebsite) => void;
-  onOpenAddWebsite: () => void;
   onSwitchBranch: (branchName: string) => void;
   onOpenCreateBranch: () => void;
   onOpenSettings: (tab: string) => void;
   onLogout: () => void;
+  isEditing?: boolean;
+  onEditorLeftSlot?: (el: HTMLDivElement | null) => void;
+  onEditorRightSlot?: (el: HTMLDivElement | null) => void;
 }
 
 export const AppHeader: React.FC<AppHeaderProps> = ({
@@ -47,11 +47,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   accountLabel,
   onGoHome,
   onSelectWebsite,
-  onOpenAddWebsite,
   onSwitchBranch,
   onOpenCreateBranch,
   onOpenSettings,
-  onLogout
+  onLogout,
+  isEditing = false,
+  onEditorLeftSlot,
+  onEditorRightSlot
 }) => {
   const { token } = theme.useToken();
   const { isDark, toggleThemeMode } = useUserSettings();
@@ -111,58 +113,30 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     [availableBranches, selectedBranch, selectedRepo, activeWebsite?.name, token, onSwitchBranch, onOpenCreateBranch]
   );
 
-  const websiteMenuItems = useMemo<MenuProps['items']>(() => {
-    const items: MenuProps['items'] = allWebsites.map((site) => {
-      const isCurrent = site.id === activeWebsite?.id;
-      return {
-        key: site.id,
-        label: (
-          <Flex justify="space-between" align="center" gap={16} style={{ minWidth: 200 }}>
-            <Flex vertical>
-              <Text strong={isCurrent} style={{ fontSize: 13 }}>
-                {site.name}
-              </Text>
-              <Text type="secondary" style={{ fontSize: 11 }}>
-                {site.hugoVersion.replace(' Extended', '')} · {site.theme}
-              </Text>
+  const websiteMenuItems = useMemo<MenuProps['items']>(
+    () =>
+      allWebsites.map((site) => {
+        const isCurrent = site.id === activeWebsite?.id;
+        return {
+          key: site.id,
+          label: (
+            <Flex justify="space-between" align="center" gap={16} style={{ minWidth: 200 }}>
+              <Flex vertical>
+                <Text strong={isCurrent} style={{ fontSize: 13 }}>
+                  {site.name}
+                </Text>
+                <Text type="secondary" style={{ fontSize: 11 }}>
+                  {site.hugoVersion.replace(' Extended', '')} · {site.theme}
+                </Text>
+              </Flex>
+              {isCurrent && <CheckOutlined style={{ color: token.colorPrimary, fontSize: 12 }} />}
             </Flex>
-            {isCurrent && <CheckOutlined style={{ color: token.colorPrimary, fontSize: 12 }} />}
-          </Flex>
-        ),
-        onClick: () => onSelectWebsite(site)
-      };
-    });
-
-    items.push(
-      { type: 'divider' },
-      {
-        key: 'all-sites',
-        icon: <GlobalOutlined />,
-        label: 'All websites',
-        onClick: onGoHome
-      },
-      {
-        key: 'add-site',
-        icon: <PlusOutlined />,
-        label: 'Add website…',
-        onClick: onOpenAddWebsite
-      }
-    );
-
-    if (activeWebsite?.liveUrl) {
-      items.push({
-        key: 'open-live',
-        icon: <LinkOutlined />,
-        label: (
-          <a href={activeWebsite.liveUrl} target="_blank" rel="noreferrer">
-            Open live site
-          </a>
-        )
-      });
-    }
-
-    return items;
-  }, [allWebsites, activeWebsite, token, onSelectWebsite, onGoHome, onOpenAddWebsite]);
+          ),
+          onClick: () => onSelectWebsite(site)
+        };
+      }),
+    [allWebsites, activeWebsite, token, onSelectWebsite]
+  );
 
   const profileMenuItems = useMemo<MenuProps['items']>(
     () => [
@@ -180,7 +154,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       {
         key: 'settings',
         icon: <SettingOutlined />,
-        label: 'Edit settings',
+        label: 'Settings',
         onClick: () => onOpenSettings('credentials')
       },
       { type: 'divider' },
@@ -211,66 +185,91 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         zIndex: 20
       }}
     >
-      <Flex align="center" gap={6} style={{ minWidth: 0, overflow: 'hidden' }}>
-        <Button
-          id="app-header-brand"
-          type="text"
-          onClick={onGoHome}
+      {isEditing ? (
+        <div
+          ref={onEditorLeftSlot}
           style={{
-            fontWeight: 700,
-            fontSize: 15,
-            letterSpacing: '-0.02em',
-            paddingInline: 8,
-            flexShrink: 0
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            minWidth: 0,
+            flex: 1,
+            overflow: 'hidden',
+            lineHeight: 'normal'
           }}
-        >
-          driftwood
-        </Button>
+        />
+      ) : (
+        <Flex align="center" gap={6} style={{ minWidth: 0, overflow: 'hidden' }}>
+          <Button
+            id="app-header-brand"
+            type="text"
+            onClick={onGoHome}
+            style={{
+              fontWeight: 700,
+              fontSize: 15,
+              letterSpacing: '-0.02em',
+              paddingInline: 8,
+              flexShrink: 0
+            }}
+          >
+            driftwood
+          </Button>
 
-        {currentView !== 'sites' && activeWebsite && (
+          {currentView !== 'sites' && activeWebsite && (
+            <>
+              <Text type="secondary" style={{ fontSize: 13, userSelect: 'none' }}>
+                /
+              </Text>
+
+              <Dropdown menu={{ items: websiteMenuItems }} trigger={['click']} placement="bottomLeft">
+                <Button
+                  id="header-website-switcher-btn"
+                  type="text"
+                  style={{
+                    fontWeight: 500,
+                    fontSize: 13,
+                    paddingInline: 8,
+                    maxWidth: 220
+                  }}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: 180, verticalAlign: 'bottom' }}>
+                    {activeWebsite.name}
+                  </span>
+                  <DownOutlined style={{ fontSize: 10, color: token.colorTextTertiary }} />
+                </Button>
+              </Dropdown>
+
+              <Dropdown menu={{ items: branchMenuItems }} trigger={['click']} placement="bottomLeft">
+                <Button
+                  id="header-branch-switcher-btn"
+                  size="small"
+                  icon={<BranchesOutlined />}
+                  style={{
+                    fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+                    fontSize: 12,
+                    flexShrink: 0
+                  }}
+                >
+                  <span>{selectedBranch}</span>
+                  <DownOutlined style={{ fontSize: 9, marginLeft: 2 }} />
+                </Button>
+              </Dropdown>
+            </>
+          )}
+        </Flex>
+      )}
+
+      <Flex align="center" gap={6} style={{ flexShrink: 0 }}>
+        {isEditing && (
           <>
-            <Text type="secondary" style={{ fontSize: 13, userSelect: 'none' }}>
-              /
-            </Text>
-
-            <Dropdown menu={{ items: websiteMenuItems }} trigger={['click']} placement="bottomLeft">
-              <Button
-                id="header-website-switcher-btn"
-                type="text"
-                style={{
-                  fontWeight: 500,
-                  fontSize: 13,
-                  paddingInline: 8,
-                  maxWidth: 220
-                }}
-              >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: 180, verticalAlign: 'bottom' }}>
-                  {activeWebsite.name}
-                </span>
-                <DownOutlined style={{ fontSize: 10, color: token.colorTextTertiary }} />
-              </Button>
-            </Dropdown>
-
-            <Dropdown menu={{ items: branchMenuItems }} trigger={['click']} placement="bottomLeft">
-              <Button
-                id="header-branch-switcher-btn"
-                size="small"
-                icon={<BranchesOutlined />}
-                style={{
-                  fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                  fontSize: 12,
-                  flexShrink: 0
-                }}
-              >
-                <span>{selectedBranch}</span>
-                <DownOutlined style={{ fontSize: 9, marginLeft: 2 }} />
-              </Button>
-            </Dropdown>
+            <div
+              ref={onEditorRightSlot}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, lineHeight: 'normal' }}
+            />
+            <Divider orientation="vertical" style={{ margin: '0 2px', height: 20 }} />
           </>
         )}
-      </Flex>
 
-      <Flex align="center" gap={8} style={{ flexShrink: 0 }}>
         <Dropdown menu={{ items: profileMenuItems }} trigger={['click']} placement="bottomRight">
           <Button
             id="header-profile-btn"
@@ -279,10 +278,14 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             aria-label="Account and settings"
             style={{ fontSize: 13, fontWeight: 500 }}
           >
-            <span style={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', verticalAlign: 'bottom' }}>
-              {accountLabel}
-            </span>
-            <DownOutlined style={{ fontSize: 10, color: token.colorTextTertiary }} />
+            {!isEditing && (
+              <>
+                <span style={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', verticalAlign: 'bottom' }}>
+                  {accountLabel}
+                </span>
+                <DownOutlined style={{ fontSize: 10, color: token.colorTextTertiary }} />
+              </>
+            )}
           </Button>
         </Dropdown>
       </Flex>

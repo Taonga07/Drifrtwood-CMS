@@ -208,7 +208,6 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           titleOverride={activeItem.label}
           dataDirOverride={activeItem.pathPrefix || siteSchema.config.dataPath}
           onSchemaChange={onConfigSchemaChange}
-          onOpenDataSchemas={() => onOpenSchemaTab('data')}
           onSaveDataFile={handleSaveDataOrConfig}
           onDeleteDataFile={onDeleteDataFile}
           onCreateDataFile={onCreateDataFile}

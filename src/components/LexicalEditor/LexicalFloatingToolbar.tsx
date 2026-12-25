@@ -14,12 +14,11 @@ import {
   StrikethroughOutlined,
   CodeOutlined
 } from '@ant-design/icons';
-import { Tooltip } from 'antd';
-import { useUserSettings } from '../../context/UserSettingsContext';
+import { Button, Divider, Tooltip, theme } from 'antd';
 
 export const LexicalFloatingToolbar: React.FC = () => {
   const [editor] = useLexicalComposerContext();
-  const { isDark } = useUserSettings();
+  const { token } = theme.useToken();
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [isBold, setIsBold] = useState(false);
@@ -101,93 +100,69 @@ export const LexicalFloatingToolbar: React.FC = () => {
         left: `${position.x}px`,
         top: `${position.y}px`,
         transform: 'translate(-50%, -100%)',
-        zIndex: 1050
+        zIndex: 1050,
+        backgroundColor: token.colorBgElevated,
+        border: `1px solid ${token.colorBorderSecondary}`,
+        boxShadow: token.boxShadowSecondary,
+        borderRadius: token.borderRadius
       }}
-      className={`flex items-center gap-0.5 px-1.5 py-1 rounded-lg shadow-xl border backdrop-blur-md transition-opacity select-none ${
-        isDark
-          ? 'bg-[#181d28]/95 border-slate-700 text-slate-200'
-          : 'bg-white/95 border-slate-300 text-slate-700 shadow-slate-300/50'
-      }`}
+      className="flex items-center gap-0.5 px-1.5 py-1 select-none"
       onMouseDown={(e) => e.preventDefault()}
     >
       <Tooltip title="Bold (Ctrl+B)">
-        <button
-          type="button"
+        <Button
+          size="small"
+          type={isBold ? 'primary' : 'text'}
+          icon={<BoldOutlined />}
           onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold')}
-          className={`p-1.5 rounded text-xs transition-colors hover:bg-slate-200 dark:hover:bg-slate-700 ${
-            isBold ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-600 font-bold' : ''
-          }`}
-        >
-          <BoldOutlined />
-        </button>
+        />
       </Tooltip>
 
       <Tooltip title="Italic (Ctrl+I)">
-        <button
-          type="button"
+        <Button
+          size="small"
+          type={isItalic ? 'primary' : 'text'}
+          icon={<ItalicOutlined />}
           onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'italic')}
-          className={`p-1.5 rounded text-xs transition-colors hover:bg-slate-200 dark:hover:bg-slate-700 ${
-            isItalic ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-600 font-bold' : ''
-          }`}
-        >
-          <ItalicOutlined />
-        </button>
+        />
       </Tooltip>
 
       <Tooltip title="Strikethrough">
-        <button
-          type="button"
+        <Button
+          size="small"
+          type={isStrikethrough ? 'primary' : 'text'}
+          icon={<StrikethroughOutlined />}
           onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'strikethrough')}
-          className={`p-1.5 rounded text-xs transition-colors hover:bg-slate-200 dark:hover:bg-slate-700 ${
-            isStrikethrough ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-600 font-bold' : ''
-          }`}
-        >
-          <StrikethroughOutlined />
-        </button>
+        />
       </Tooltip>
 
       <Tooltip title="Inline Code (Ctrl+E)">
-        <button
-          type="button"
+        <Button
+          size="small"
+          type={isCode ? 'primary' : 'text'}
+          icon={<CodeOutlined />}
           onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'code')}
-          className={`p-1.5 rounded text-xs transition-colors hover:bg-slate-200 dark:hover:bg-slate-700 ${
-            isCode ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-600 font-bold' : ''
-          }`}
-        >
-          <CodeOutlined />
-        </button>
+        />
       </Tooltip>
 
-      <div className="w-[1px] h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+      <Divider orientation="vertical" style={{ margin: '0 2px', height: 16 }} />
 
       <Tooltip title="Heading 1">
-        <button
-          type="button"
-          onClick={() => applyHeading('h1')}
-          className="px-1.5 py-1 rounded text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700"
-        >
-          H1
-        </button>
+        <Button size="small" type="text" onClick={() => applyHeading('h1')}>
+          <strong>H1</strong>
+        </Button>
       </Tooltip>
 
       <Tooltip title="Heading 2">
-        <button
-          type="button"
-          onClick={() => applyHeading('h2')}
-          className="px-1.5 py-1 rounded text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700"
-        >
-          H2
-        </button>
+        <Button size="small" type="text" onClick={() => applyHeading('h2')}>
+          <strong>H2</strong>
+        </Button>
       </Tooltip>
 
       <Tooltip title="Quote">
-        <button
-          type="button"
-          onClick={applyQuote}
-          className="px-1.5 py-1 rounded text-xs font-serif italic hover:bg-slate-200 dark:hover:bg-slate-700"
-        >
-          " "
-        </button>
+        <Button size="small" type="text" onClick={applyQuote}>
+          <em>“”</em>
+        </Button>
       </Tooltip>
     </div>
   );

@@ -8,7 +8,6 @@ import {
   Form,
   Input,
   Modal,
-  Popconfirm,
   Select,
   Space,
   Tabs,
@@ -19,8 +18,6 @@ import {
 import {
   BranchesOutlined,
   CloudUploadOutlined,
-  MergeCellsOutlined,
-  PlusOutlined,
   SyncOutlined
 } from '@ant-design/icons';
 import {
@@ -60,7 +57,6 @@ interface EditorialDashboardProps {
   authorName?: string;
   onSelectFile: (file: HugoFile) => void;
   onSwitchBranch: (branchName: string) => Promise<void> | void;
-  onCreateBranch: (branchName: string, baseBranch: string) => Promise<void>;
   onDeleteBranch?: (branchName: string) => Promise<void>;
   onMergeToMain?: (
     headBranch: string,
@@ -98,7 +94,6 @@ export const EditorialDashboard: React.FC<EditorialDashboardProps> = ({
   authorName = 'Author',
   onSelectFile,
   onSwitchBranch,
-  onCreateBranch,
   onDeleteBranch,
   onMergeToMain,
   onPublishDraftFile,
@@ -123,7 +118,6 @@ export const EditorialDashboard: React.FC<EditorialDashboardProps> = ({
   const [loadingCompare, setLoadingCompare] = useState(false);
 
   const [discarding, setDiscarding] = useState(false);
-  const [merging, setMerging] = useState(false);
 
   const [commits, setCommits] = useState<CommitRecord[]>([]);
   const [loadingCommits, setLoadingCommits] = useState(false);
@@ -133,11 +127,6 @@ export const EditorialDashboard: React.FC<EditorialDashboardProps> = ({
   const [selectedFilePaths, setSelectedFilePaths] = useState<string[]>([]);
   const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
   const [reverting, setReverting] = useState(false);
-
-  const [newBranchOpen, setNewBranchOpen] = useState(false);
-  const [newBranchName, setNewBranchName] = useState('');
-  const [newBranchBase, setNewBranchBase] = useState('');
-  const [creatingBranch, setCreatingBranch] = useState(false);
 
   const [commitOpen, setCommitOpen] = useState(false);
   const [commitMessage, setCommitMessage] = useState('');
@@ -163,9 +152,6 @@ export const EditorialDashboard: React.FC<EditorialDashboardProps> = ({
     [productionBranch, resolvedDefaultBranch]
   );
   const isOnProduction = currentBranch === effectiveProdBranch;
-
-  const canMergeToMain =
-    isGitHub && Boolean(onMergeToMain) && Boolean(effectiveProdBranch) && !isOnProduction;
 
   const branchOptions = useMemo(() => {
     const names = new Set(branches.map((b) => b.name));
@@ -281,39 +267,6 @@ export const EditorialDashboard: React.FC<EditorialDashboardProps> = ({
       if (bList) setBranches(bList);
     }
     await Promise.all([loadCommits(), loadComparison(), Promise.resolve(onRefresh?.())]);
-  };
-
-  const openNewBranchModal = () => {
-    setNewBranchBase(effectiveProdBranch);
-    setNewBranchName('cms/');
-    setNewBranchOpen(true);
-  };
-
-  const handleCreateNewBranch = async () => {
-    const clean = slugifyBranchName(newBranchName);
-    if (!clean) return message.warning('Enter a branch name');
-    setCreatingBranch(true);
-    try {
-      await onCreateBranch(clean, newBranchBase || effectiveProdBranch);
-      setNewBranchOpen(false);
-      setNewBranchName('');
-    } catch (e: any) {
-      message.error(`Failed to create branch: ${e.message || 'Unknown error'}`);
-    } finally {
-      setCreatingBranch(false);
-    }
-  };
-
-  const handleMerge = async () => {
-    if (!onMergeToMain) return;
-    setMerging(true);
-    try {
-      await onMergeToMain(currentBranch, effectiveProdBranch, true);
-    } catch (e: any) {
-      message.error(`Merge failed: ${e.message || 'Unknown error'}`);
-    } finally {
-      setMerging(false);
-    }
   };
 
   const handleDiscardPaths = async (paths: string[]) => {
@@ -455,22 +408,6 @@ export const EditorialDashboard: React.FC<EditorialDashboardProps> = ({
           </div>
 
           <Space size="small" wrap>
-            {isGitHub && (
-              <Button size="small" icon={<PlusOutlined />} onClick={openNewBranchModal}>
-                New draft
-              </Button>
-            )}
-            {canMergeToMain && (
-              <Popconfirm
-                title={`Publish "${currentBranch}" into "${effectiveProdBranch}"?`}
-                okText="Publish"
-                onConfirm={handleMerge}
-              >
-                <Button size="small" icon={<MergeCellsOutlined />} loading={merging}>
-                  Publish to {effectiveProdBranch}
-                </Button>
-              </Popconfirm>
-            )}
             <Button
               size="small"
               icon={<SyncOutlined spin={loadingCommits || loadingCompare} />}
@@ -593,40 +530,6 @@ export const EditorialDashboard: React.FC<EditorialDashboardProps> = ({
           }
         ]}
       />
-
-      <Modal
-        title="New draft branch"
-        open={newBranchOpen}
-        onCancel={() => {
-          setNewBranchOpen(false);
-          setNewBranchName('');
-        }}
-        onOk={handleCreateNewBranch}
-        confirmLoading={creatingBranch}
-        okText="Create & switch"
-        width={440}
-        destroyOnHidden
-      >
-        <Form layout="vertical" style={{ paddingTop: 8 }}>
-          <Form.Item label="Base branch">
-            <Select
-              value={newBranchBase || effectiveProdBranch}
-              onChange={setNewBranchBase}
-              options={branchOptions}
-            />
-          </Form.Item>
-          <Form.Item label="Branch name">
-            <Input
-              autoFocus
-              value={newBranchName}
-              onChange={(e) => setNewBranchName(e.target.value)}
-              onPressEnter={handleCreateNewBranch}
-              placeholder="cms/new-article"
-              className="font-mono"
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
 
       <Modal
         title="Commit changes"

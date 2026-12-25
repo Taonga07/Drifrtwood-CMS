@@ -1,11 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
-  Divider,
   Flex,
   Input,
   InputNumber,
-  Modal,
   Segmented,
   Select,
   Space,
@@ -17,11 +15,8 @@ import {
 import {
   AppstoreOutlined,
   CodeOutlined,
-  CopyOutlined,
-  DeleteOutlined,
   DownOutlined,
   EditOutlined,
-  EnterOutlined,
   EyeOutlined,
   PictureOutlined,
   PlusOutlined,
@@ -33,7 +28,7 @@ import { ShortcodeVisualRenderer } from '../LexicalEditor/ShortcodeVisualRendere
 const { Text } = Typography;
 const { TextArea } = Input;
 
-function sampleValueForField(field: SchemaFieldDef): any {
+export function sampleValueForField(field: SchemaFieldDef): any {
   if (field.defaultValue !== undefined && field.defaultValue !== '') {
     if (field.type === 'boolean') return field.defaultValue === true || field.defaultValue === 'true';
     if (field.type === 'number') return Number(field.defaultValue) || 0;
@@ -45,7 +40,7 @@ function sampleValueForField(field: SchemaFieldDef): any {
     case 'number':
       return 42;
     case 'date':
-      return '2026-12-24';
+      return '2026-12-25';
     case 'url':
       return 'https://example.com';
     case 'media':
@@ -61,20 +56,174 @@ function sampleValueForField(field: SchemaFieldDef): any {
   }
 }
 
-interface LexicalBlockPreviewModalProps {
-  open: boolean;
+interface LiveFormFieldsPreviewProps {
+  fields: SchemaFieldDef[];
+  values: Record<string, any>;
+  editable?: boolean;
+  onChange?: (key: string, value: any) => void;
+}
+
+export const LiveFormFieldsPreview: React.FC<LiveFormFieldsPreviewProps> = ({
+  fields,
+  values,
+  editable = true,
+  onChange
+}) => {
+  const { token } = theme.useToken();
+
+  if (fields.length === 0) {
+    return (
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        No fields defined yet. Add a field or click Auto-generate.
+      </Text>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: fields.length === 1 ? '1fr' : 'repeat(auto-fit, minmax(170px, 1fr))',
+        gap: 10
+      }}
+    >
+      {fields.map((param) => {
+        const key = param.key || param.label;
+        const val = values[param.key] ?? sampleValueForField(param);
+        const setVal = (v: any) => onChange?.(param.key, v);
+        const label = param.label || param.key || 'Untitled';
+
+        if (!editable) {
+          return (
+            <div
+              key={key}
+              style={{
+                padding: '6px 10px',
+                borderRadius: token.borderRadiusSM,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                backgroundColor: token.colorFillQuaternary
+              }}
+            >
+              <Text
+                type="secondary"
+                style={{ fontSize: 10, display: 'block', textTransform: 'uppercase' }}
+              >
+                {label}
+              </Text>
+              <Text style={{ fontSize: 12 }}>{String(val)}</Text>
+            </div>
+          );
+        }
+
+        if (param.type === 'boolean') {
+          return (
+            <Flex
+              key={key}
+              justify="space-between"
+              align="center"
+              gap={8}
+              style={{
+                padding: '6px 8px',
+                borderRadius: token.borderRadiusSM,
+                backgroundColor: token.colorFillQuaternary
+              }}
+            >
+              <Text style={{ fontSize: 12 }}>
+                {label}
+                {param.required && <Text type="danger"> *</Text>}
+              </Text>
+              <Switch size="small" checked={Boolean(val)} onChange={setVal} />
+            </Flex>
+          );
+        }
+
+        const fieldLabel = (
+          <Flex justify="space-between" align="center" style={{ marginBottom: 4 }}>
+            <Text type="secondary" style={{ fontSize: 11 }}>
+              {label}
+              {param.required && <Text type="danger"> *</Text>}
+            </Text>
+            {param.pattern && (
+              <Tag variant="filled" style={{ margin: 0, fontSize: 10, lineHeight: '15px' }}>
+                Regex
+              </Tag>
+            )}
+          </Flex>
+        );
+
+        if (param.type === 'select' && (param.options || []).length > 0) {
+          return (
+            <div key={key}>
+              {fieldLabel}
+              <Select
+                size="small"
+                value={val}
+                onChange={setVal}
+                style={{ width: '100%' }}
+                options={(param.options || []).map((o) => ({ label: o, value: o }))}
+              />
+            </div>
+          );
+        }
+
+        if (param.type === 'number') {
+          return (
+            <div key={key}>
+              {fieldLabel}
+              <InputNumber
+                size="small"
+                value={Number(val) || 0}
+                onChange={(v) => setVal(v ?? 0)}
+                style={{ width: '100%' }}
+              />
+            </div>
+          );
+        }
+
+        if (param.type === 'text') {
+          return (
+            <div key={key}>
+              {fieldLabel}
+              <TextArea
+                size="small"
+                rows={2}
+                value={String(val)}
+                onChange={(e) => setVal(e.target.value)}
+              />
+            </div>
+          );
+        }
+
+        return (
+          <div key={key}>
+            {fieldLabel}
+            <Input
+              size="small"
+              value={String(val)}
+              onChange={(e) => setVal(e.target.value)}
+              prefix={
+                param.type === 'media' ? (
+                  <PictureOutlined style={{ color: token.colorTextTertiary }} />
+                ) : undefined
+              }
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+interface LiveBlockPreviewProps {
   file: HugoLayoutFile;
   draft: BlockSchemaDef;
   isDark?: boolean;
-  onClose: () => void;
 }
 
-export const LexicalBlockPreviewModal: React.FC<LexicalBlockPreviewModalProps> = ({
-  open,
+export const LiveBlockPreview: React.FC<LiveBlockPreviewProps> = ({
   file,
   draft,
-  isDark = false,
-  onClose
+  isDark = false
 }) => {
   const { token } = theme.useToken();
   const isEditable = draft.options?.editable !== false;
@@ -84,26 +233,25 @@ export const LexicalBlockPreviewModal: React.FC<LexicalBlockPreviewModalProps> =
   const isNameOnly = !hasBody && params.length === 0;
 
   const [values, setValues] = useState<Record<string, any>>({});
-  const [bodyText, setBodyText] = useState(
-    'This is sample body content inside the block.'
-  );
+  const [bodyText, setBodyText] = useState('This is sample body content inside the block.');
   const [previewMode, setPreviewMode] = useState<'preview' | 'form' | 'raw'>('preview');
-  const rawMode = previewMode === 'raw';
   const [collapsed, setCollapsed] = useState(false);
 
+  // Sync sample values whenever params change while preserving custom preview edits
   useEffect(() => {
-    if (!open) return;
-    const seeded: Record<string, any> = {};
-    for (const p of draft.params || []) {
-      seeded[p.key] = sampleValueForField(p);
-    }
-    setValues(seeded);
-    setPreviewMode('preview');
-    setCollapsed(false);
-  }, [open, file.path]);
+    setValues((prev) => {
+      const next: Record<string, any> = {};
+      for (const p of draft.params || []) {
+        if (!p.key) continue;
+        next[p.key] = prev[p.key] !== undefined ? prev[p.key] : sampleValueForField(p);
+      }
+      return next;
+    });
+  }, [file.path, draft.params]);
 
   const snippet = useMemo(() => {
     const attrs = params
+      .filter((p) => p.key)
       .map((p) => {
         const val = values[p.key] ?? sampleValueForField(p);
         if (val === '' || val === undefined || val === null) return '';
@@ -116,407 +264,226 @@ export const LexicalBlockPreviewModal: React.FC<LexicalBlockPreviewModalProps> =
     if (!hasBody) {
       return `{{< ${file.name}${attrStr} >}}`;
     }
-    const inner =
-      subShortcodes.length > 0
-        ? `{{< ${subShortcodes[0]} >}}`
-        : bodyText;
+    const inner = subShortcodes.length > 0 ? `{{< ${subShortcodes[0]} >}}` : bodyText;
     return `{{< ${file.name}${attrStr} >}}\n${inner}\n{{< /${file.name} >}}`;
   }, [params, hasBody, file.name, values, bodyText, subShortcodes]);
 
-  const borderColor = isDark ? '#334155' : '#e2e8f0';
-  const headerBg = isDark ? 'rgba(30, 41, 59, 0.75)' : '#f8fafc';
-  const cardBg = isDark ? '#0f172a' : '#ffffff';
-  const titleColor = isDark ? '#e2e8f0' : '#334155';
-
-  const renderFieldInput = (param: SchemaFieldDef) => {
-    const val = values[param.key] ?? sampleValueForField(param);
-    const setVal = (v: any) => setValues((prev) => ({ ...prev, [param.key]: v }));
-
-    if (param.type === 'boolean') {
-      return (
-        <Flex key={param.key} justify="space-between" align="center" gap={8} style={{ padding: '4px 0' }}>
-          <Text style={{ fontSize: 12 }}>
-            {param.label || param.key}
-            {param.required && <Text type="danger"> *</Text>}
-          </Text>
-          <Switch size="small" checked={Boolean(val)} disabled={!isEditable} onChange={setVal} />
-        </Flex>
-      );
-    }
-
-    if (param.type === 'select' && (param.options || []).length > 0) {
-      return (
-        <div key={param.key}>
-          <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
-            {param.label || param.key}
-            {param.required && <Text type="danger"> *</Text>}
-          </Text>
-          <Select
-            size="small"
-            value={val}
-            disabled={!isEditable}
-            onChange={setVal}
-            style={{ width: '100%' }}
-            options={(param.options || []).map((o) => ({ label: o, value: o }))}
-          />
-        </div>
-      );
-    }
-
-    if (param.type === 'number') {
-      return (
-        <div key={param.key}>
-          <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
-            {param.label || param.key}
-            {param.required && <Text type="danger"> *</Text>}
-          </Text>
-          <InputNumber
-            size="small"
-            value={Number(val) || 0}
-            disabled={!isEditable}
-            onChange={(v) => setVal(v ?? 0)}
-            style={{ width: '100%' }}
-          />
-        </div>
-      );
-    }
-
-    if (param.type === 'text') {
-      return (
-        <div key={param.key}>
-          <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
-            {param.label || param.key}
-            {param.required && <Text type="danger"> *</Text>}
-          </Text>
-          <TextArea
-            size="small"
-            rows={2}
-            value={String(val)}
-            disabled={!isEditable}
-            onChange={(e) => setVal(e.target.value)}
-          />
-        </div>
-      );
-    }
-
-    return (
-      <div key={param.key}>
-        <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
-          {param.label || param.key}
-          {param.required && <Text type="danger"> *</Text>}
-        </Text>
-        <Input
-          size="small"
-          value={String(val)}
-          disabled={!isEditable}
-          onChange={(e) => setVal(e.target.value)}
-          prefix={param.type === 'media' ? <PictureOutlined style={{ color: token.colorTextTertiary }} /> : undefined}
-        />
-        {param.type === 'media' && (
-          <Flex
-            align="center"
-            justify="center"
-            vertical
-            gap={4}
-            style={{
-              height: 84,
-              marginTop: 6,
-              borderRadius: token.borderRadiusSM,
-              border: `1px dashed ${borderColor}`,
-              backgroundColor: token.colorFillQuaternary
-            }}
-          >
-            <PictureOutlined style={{ fontSize: 22, color: titleColor, opacity: 0.7 }} />
-            <Text type="secondary" style={{ fontSize: 11 }}>
-              Media preview
-            </Text>
-          </Flex>
-        )}
-      </div>
-    );
-  };
+  const renderedBody =
+    subShortcodes.length > 0
+      ? subShortcodes
+          .map((sc) => `{{< ${sc} title="Sample ${sc}" >}}Sample content{{< /${sc} >}}`)
+          .join('\n')
+      : bodyText;
 
   return (
-    <Modal
-      open={open}
-      onCancel={onClose}
-      footer={
-        <Button type="primary" onClick={onClose}>
-          Done
-        </Button>
-      }
-      width={680}
-      destroyOnHidden
-      title={
-        <Space size={8}>
-          <EyeOutlined style={{ color: token.colorPrimary }} />
-          <span>Block Preview</span>
-          <Tag variant="filled" style={{ margin: 0, fontFamily: 'monospace', fontSize: 11 }}>
-            {file.name}
-          </Tag>
-        </Space>
-      }
+    <Flex
+      vertical
+      gap={10}
+      style={{
+        padding: 14,
+        borderRadius: token.borderRadiusLG,
+        border: `1px solid ${token.colorBorderSecondary}`,
+        backgroundColor: token.colorFillQuaternary
+      }}
     >
-      <Flex vertical gap={16} style={{ paddingTop: 8 }}>
-        <div
-          style={{
-            padding: '20px 24px',
-            borderRadius: token.borderRadius,
-            border: `1px solid ${token.colorBorderSecondary}`,
-            backgroundColor: token.colorBgContainer
-          }}
-        >
-          <Text type="secondary" style={{ display: 'block', marginBottom: 12, fontSize: 13 }}>
-            Surrounding paragraph text flows above and below this block.
+      <Flex justify="space-between" align="center" gap={8} wrap>
+        <Space size={6}>
+          <EyeOutlined style={{ color: token.colorPrimary }} />
+          <Text strong style={{ fontSize: 13 }}>
+            Live block preview
           </Text>
-
-          {isNameOnly ? (
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '5px 12px',
-                borderRadius: 6,
-                border: `1px solid ${borderColor}`,
-                backgroundColor: headerBg,
-                color: titleColor,
-                margin: '4px 0'
-              }}
-            >
-              <AppstoreOutlined style={{ fontSize: 12, color: titleColor }} />
-              <Text strong style={{ fontSize: 12, color: titleColor }}>
-                {draft.label || file.name}
-              </Text>
-              <DeleteOutlined style={{ fontSize: 11, color: token.colorTextTertiary }} />
-            </div>
-          ) : (
-            <div
-              style={{
-                borderRadius: 10,
-                border: `1px solid ${borderColor}`,
-                backgroundColor: cardBg,
-                overflow: 'hidden',
-                margin: '6px 0'
-              }}
-            >
-              <Flex
-                justify="space-between"
-                align="center"
-                gap={8}
-                style={{
-                  padding: '8px 12px',
-                  backgroundColor: headerBg,
-                  borderBottom: collapsed ? 'none' : `1px solid ${borderColor}`
-                }}
-              >
-                <Space size={8}>
-                  <button
-                    type="button"
-                    onClick={() => setCollapsed((v) => !v)}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      padding: 0,
-                      cursor: 'pointer',
-                      color: titleColor,
-                      display: 'inline-flex',
-                      alignItems: 'center'
-                    }}
-                    aria-label="Toggle collapse"
-                  >
-                    {collapsed ? <RightOutlined style={{ fontSize: 10 }} /> : <DownOutlined style={{ fontSize: 10 }} />}
-                  </button>
-                  <AppstoreOutlined style={{ fontSize: 13, color: titleColor }} />
-                  <Text strong style={{ fontSize: 12, color: titleColor }}>
-                    {draft.label || file.name}
-                  </Text>
-                  <Tag variant="filled" style={{ margin: 0, fontSize: 10, lineHeight: '16px', fontFamily: 'monospace' }}>
-                    {file.name}
-                  </Tag>
-                  {!isEditable && (
-                    <Tag variant="filled" style={{ margin: 0, fontSize: 10, lineHeight: '16px' }}>
-                      Read-only
-                    </Tag>
-                  )}
-                </Space>
-
-                <Space size={4}>
-                  <Segmented
-                    size="small"
-                    value={previewMode}
-                    onChange={(val) => setPreviewMode(val as 'preview' | 'form' | 'raw')}
-                    options={[
-                      { value: 'preview', icon: <EyeOutlined />, label: 'Preview' },
-                      { value: 'form', icon: <EditOutlined />, label: 'Fields' },
-                      { value: 'raw', icon: <CodeOutlined />, label: 'Raw' }
-                    ]}
-                  />
-                  <Button size="small" type="text" icon={<CopyOutlined style={{ fontSize: 12 }} />} />
-                  <Button size="small" type="text" icon={<EnterOutlined style={{ fontSize: 12 }} />} />
-                  <Button size="small" type="text" danger icon={<DeleteOutlined style={{ fontSize: 12 }} />} />
-                </Space>
-              </Flex>
-
-              {!collapsed && (
-                <div style={{ padding: '12px 14px' }}>
-                  {rawMode ? (
-                    <TextArea
-                      value={snippet}
-                      readOnly
-                      autoSize={{ minRows: 2, maxRows: 8 }}
-                      className="font-mono"
-                      style={{ fontSize: 12 }}
-                    />
-                  ) : previewMode === 'preview' ? (
-                    <ShortcodeVisualRenderer
-                      name={file.name}
-                      args={Object.fromEntries(
-                        Object.entries(values).map(([k, v]) => [k, String(v ?? '')])
-                      )}
-                      body={
-                        subShortcodes.length > 0
-                          ? subShortcodes.map((sc) => `{{< ${sc} title="Sample ${sc}" >}}Sample content{{< /${sc} >}}`).join('\n')
-                          : bodyText
-                      }
-                      isDark={isDark}
-                    />
-                  ) : (
-                    <Flex vertical gap={12}>
-                      {draft.description && (
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {draft.description}
-                        </Text>
-                      )}
-
-                      {params.length > 0 && (
-                        <div
-                          style={{
-                            display: 'grid',
-                            gridTemplateColumns:
-                              params.length === 1 ? '1fr' : 'repeat(auto-fit, minmax(180px, 1fr))',
-                            gap: 10
-                          }}
-                        >
-                          {params.map((param) =>
-                            isEditable ? (
-                              renderFieldInput(param)
-                            ) : (
-                              <div
-                                key={param.key}
-                                style={{
-                                  padding: '6px 10px',
-                                  borderRadius: token.borderRadiusSM,
-                                  border: `1px solid ${token.colorBorderSecondary}`,
-                                  backgroundColor: token.colorFillQuaternary
-                                }}
-                              >
-                                <Text type="secondary" style={{ fontSize: 10, display: 'block', textTransform: 'uppercase' }}>
-                                  {param.label || param.key}
-                                </Text>
-                                <Text style={{ fontSize: 12 }}>
-                                  {String(values[param.key] ?? sampleValueForField(param))}
-                                </Text>
-                              </div>
-                            )
-                          )}
-                        </div>
-                      )}
-
-                      {hasBody && subShortcodes.length > 0 && (
-                        <Flex vertical gap={8}>
-                          <Text type="secondary" style={{ fontSize: 11 }}>
-                            Sub-shortcodes
-                          </Text>
-                          <div
-                            style={{
-                              padding: '8px 10px',
-                              borderRadius: 6,
-                              border: `1px solid ${borderColor}`,
-                              backgroundColor: token.colorFillQuaternary
-                            }}
-                          >
-                            <Text strong style={{ fontSize: 12 }}>
-                              {subShortcodes[0]}
-                            </Text>
-                          </div>
-                          {isEditable && (
-                            <Flex gap={6} wrap>
-                              {subShortcodes.map((sc) => (
-                                <Button key={sc} size="small" type="dashed" icon={<PlusOutlined />}>
-                                  Add {sc}
-                                </Button>
-                              ))}
-                            </Flex>
-                          )}
-                        </Flex>
-                      )}
-
-                      {hasBody && subShortcodes.length === 0 && (
-                        <div>
-                          <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
-                            {isEditable ? 'Body' : 'Body (read-only)'}
-                          </Text>
-                          {isEditable ? (
-                            <TextArea
-                              size="small"
-                              rows={2}
-                              value={bodyText}
-                              onChange={(e) => setBodyText(e.target.value)}
-                            />
-                          ) : (
-                            <div
-                              style={{
-                                padding: '8px 10px',
-                                borderRadius: token.borderRadiusSM,
-                                border: `1px solid ${token.colorBorderSecondary}`,
-                                backgroundColor: token.colorFillQuaternary,
-                                color: token.colorTextSecondary,
-                                fontSize: 12,
-                                whiteSpace: 'pre-wrap'
-                              }}
-                            >
-                              {bodyText}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </Flex>
-                  )}
-                </div>
-              )}
-            </div>
+          {!isEditable && (
+            <Tag variant="filled" style={{ margin: 0, fontSize: 10 }}>
+              Read-only
+            </Tag>
           )}
+        </Space>
+        {!isNameOnly && (
+          <Segmented
+            size="small"
+            value={previewMode}
+            onChange={(val) => setPreviewMode(val as 'preview' | 'form' | 'raw')}
+            options={[
+              { value: 'preview', icon: <EyeOutlined />, label: 'Visual' },
+              { value: 'form', icon: <EditOutlined />, label: 'Form' },
+              { value: 'raw', icon: <CodeOutlined />, label: 'Raw' }
+            ]}
+          />
+        )}
+      </Flex>
 
-          <Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
-            And another paragraph continues below.
-          </Text>
-        </div>
+      <div
+        style={{
+          padding: '14px 16px',
+          borderRadius: token.borderRadius,
+          border: `1px solid ${token.colorBorderSecondary}`,
+          backgroundColor: token.colorBgContainer
+        }}
+      >
+        <Text type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
+          Paragraph text above the block…
+        </Text>
 
-        <div>
-          <Divider titlePlacement="start" plain style={{ margin: '0 0 8px 0' }}>
-            <Text type="secondary" style={{ fontSize: 11 }}>
-              Generated Hugo snippet
-            </Text>
-          </Divider>
-          <pre
+        {isNameOnly ? (
+          <div
             style={{
-              padding: '10px 12px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '5px 12px',
               borderRadius: token.borderRadiusSM,
-              backgroundColor: token.colorFillTertiary,
               border: `1px solid ${token.colorBorderSecondary}`,
-              color: token.colorText,
-              fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-              fontSize: 11,
-              lineHeight: 1.5,
-              overflowX: 'auto',
-              margin: 0
+              backgroundColor: token.colorFillAlter,
+              margin: '4px 0'
             }}
           >
-            {snippet}
-          </pre>
-        </div>
-      </Flex>
-    </Modal>
+            <AppstoreOutlined style={{ fontSize: 12, color: token.colorTextSecondary }} />
+            <Text strong style={{ fontSize: 12 }}>
+              {draft.label || file.name}
+            </Text>
+          </div>
+        ) : (
+          <div
+            style={{
+              borderRadius: token.borderRadius,
+              border: `1px solid ${token.colorBorderSecondary}`,
+              backgroundColor: token.colorBgElevated,
+              overflow: 'hidden',
+              margin: '4px 0'
+            }}
+          >
+            <Flex
+              justify="space-between"
+              align="center"
+              gap={8}
+              style={{
+                padding: '6px 10px',
+                backgroundColor: token.colorFillAlter,
+                borderBottom: collapsed ? 'none' : `1px solid ${token.colorBorderSecondary}`
+              }}
+            >
+              <Space size={6}>
+                <Button
+                  type="text"
+                  size="small"
+                  onClick={() => setCollapsed((v) => !v)}
+                  aria-label="Toggle collapse"
+                  style={{ width: 20, height: 20, minWidth: 20, padding: 0 }}
+                  icon={
+                    collapsed ? (
+                      <RightOutlined style={{ fontSize: 10 }} />
+                    ) : (
+                      <DownOutlined style={{ fontSize: 10 }} />
+                    )
+                  }
+                />
+                <AppstoreOutlined style={{ fontSize: 12, color: token.colorTextSecondary }} />
+                <Text strong style={{ fontSize: 12 }}>
+                  {draft.label || file.name}
+                </Text>
+                <Tag
+                  variant="filled"
+                  style={{ margin: 0, fontSize: 10, lineHeight: '16px', fontFamily: 'monospace' }}
+                >
+                  {file.name}
+                </Tag>
+              </Space>
+            </Flex>
+
+            {!collapsed && (
+              <div style={{ padding: 12 }}>
+                {previewMode === 'raw' ? (
+                  <TextArea
+                    value={snippet}
+                    readOnly
+                    autoSize={{ minRows: 2, maxRows: 8 }}
+                    className="font-mono"
+                    style={{ fontSize: 12 }}
+                  />
+                ) : previewMode === 'preview' ? (
+                  <ShortcodeVisualRenderer
+                    name={file.name}
+                    args={Object.fromEntries(
+                      Object.entries(values).map(([k, v]) => [k, String(v ?? '')])
+                    )}
+                    body={renderedBody}
+                    isDark={isDark}
+                  />
+                ) : (
+                  <Flex vertical gap={10}>
+                    {draft.description && (
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {draft.description}
+                      </Text>
+                    )}
+
+                    <LiveFormFieldsPreview
+                      fields={params}
+                      values={values}
+                      editable={isEditable}
+                      onChange={(key, val) => setValues((prev) => ({ ...prev, [key]: val }))}
+                    />
+
+                    {hasBody && subShortcodes.length > 0 && (
+                      <Flex vertical gap={6}>
+                        <Text type="secondary" style={{ fontSize: 11 }}>
+                          Allowed sub-shortcodes
+                        </Text>
+                        <Flex gap={6} wrap>
+                          {subShortcodes.map((sc) => (
+                            <Button key={sc} size="small" type="dashed" icon={<PlusOutlined />}>
+                              Add {sc}
+                            </Button>
+                          ))}
+                        </Flex>
+                      </Flex>
+                    )}
+
+                    {hasBody && subShortcodes.length === 0 && (
+                      <div>
+                        <Text
+                          type="secondary"
+                          style={{ fontSize: 11, display: 'block', marginBottom: 4 }}
+                        >
+                          {isEditable ? 'Body content' : 'Body content (read-only)'}
+                        </Text>
+                        <TextArea
+                          size="small"
+                          rows={2}
+                          readOnly={!isEditable}
+                          value={bodyText}
+                          onChange={(e) => setBodyText(e.target.value)}
+                        />
+                      </div>
+                    )}
+                  </Flex>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 12 }}>
+          Paragraph text below the block…
+        </Text>
+      </div>
+
+      <pre
+        style={{
+          padding: '8px 10px',
+          borderRadius: token.borderRadiusSM,
+          backgroundColor: token.colorBgContainer,
+          border: `1px solid ${token.colorBorderSecondary}`,
+          color: token.colorText,
+          fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+          fontSize: 11,
+          lineHeight: 1.5,
+          overflowX: 'auto',
+          margin: 0
+        }}
+      >
+        {snippet}
+      </pre>
+    </Flex>
   );
 };

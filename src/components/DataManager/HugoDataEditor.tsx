@@ -58,7 +58,6 @@ interface HugoDataEditorProps {
   initialSelectedPath?: string;
   initialTab?: 'visual' | 'raw';
   onSchemaChange?: (next: SiteSchemaBundle) => void;
-  onOpenDataSchemas?: () => void;
   onSaveDataFile: (
     filePath: string,
     rawContent: string,
@@ -85,7 +84,6 @@ export const HugoDataEditor: React.FC<HugoDataEditorProps> = ({
   siteSchema,
   initialSelectedPath,
   initialTab,
-  onOpenDataSchemas,
   onSaveDataFile,
   onDeleteDataFile,
   onCreateDataFile,
@@ -329,15 +327,14 @@ export const HugoDataEditor: React.FC<HugoDataEditorProps> = ({
           </div>
 
           <Space size="small" wrap>
-            {onOpenDataSchemas && (
-              <Button size="small" onClick={onOpenDataSchemas}>
-                Manage schemas
-              </Button>
-            )}
-            <Tooltip title="Reload data files">
-              <Button icon={<ReloadOutlined />} onClick={onRefresh} loading={isLoading} size="small">
-                Sync
-              </Button>
+            <Tooltip title="Refresh">
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={onRefresh}
+                loading={isLoading}
+                size="small"
+                aria-label="Refresh"
+              />
             </Tooltip>
             <Button
               type="primary"
@@ -551,17 +548,10 @@ export const HugoDataEditor: React.FC<HugoDataEditorProps> = ({
                     }
                   />
                 ) : activeDataSchema ? (
-                  <Flex justify="space-between" align="center" wrap gap={8}>
-                    <Text type="secondary" style={{ fontSize: 12 }}>
-                      Inline schema: <Text strong>{activeDataSchema.label}</Text> ·{' '}
-                      {activeDataSchema.fields.length} fields
-                    </Text>
-                    {onOpenDataSchemas && (
-                      <Button size="small" type="link" onClick={onOpenDataSchemas} style={{ padding: 0 }}>
-                        Edit schema
-                      </Button>
-                    )}
-                  </Flex>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    Inline schema: <Text strong>{activeDataSchema.label}</Text> ·{' '}
+                    {activeDataSchema.fields.length} fields
+                  </Text>
                 ) : null}
 
                 <Flex justify="space-between" align="center" wrap gap={8}>

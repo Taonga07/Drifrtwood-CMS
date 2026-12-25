@@ -7,8 +7,9 @@ import {
   Button,
   Tooltip,
   Input,
-  Popconfirm,
-  App
+  App,
+  Typography,
+  theme
 } from 'antd';
 import {
   BgColorsOutlined,
@@ -21,8 +22,7 @@ import {
   UserOutlined,
   SettingOutlined,
   SaveOutlined,
-  KeyOutlined,
-  DisconnectOutlined
+  KeyOutlined
 } from '@ant-design/icons';
 import { useUserSettings } from '../../context/UserSettingsContext';
 import {
@@ -43,7 +43,6 @@ export interface UserSettingsModalProps {
   defaultTab?: string;
   deviceCredentials?: DeviceCredentials | null;
   onCredentialsUpdated?: (creds: DeviceCredentials | null) => void;
-  onLogout?: () => Promise<void>;
 }
 
 const ACCENT_COLORS = [
@@ -60,8 +59,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   onClose,
   defaultTab = 'credentials',
   deviceCredentials,
-  onCredentialsUpdated,
-  onLogout
+  onCredentialsUpdated
 }) => {
   const {
     settings,
@@ -73,6 +71,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   } = useUserSettings();
 
   const { message } = App.useApp();
+  const { token } = theme.useToken();
   const [activeTab, setActiveTab] = useState<string>(defaultTab || 'credentials');
 
   const [apiKeyInput, setApiKeyInput] = useState('');
@@ -165,10 +164,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     message.info('Removed GitHub API key');
   };
 
-  const handleLogoutClick = async () => {
-    if (onLogout) await onLogout();
-    onClose();
-  };
+  const { Text } = Typography;
 
   return (
     <Modal
@@ -248,18 +244,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <div className="flex items-center gap-1">
-                    <Popconfirm
-                      title="Clear site data?"
-                      onConfirm={handleLogoutClick}
-                      okText="Clear"
-                      okButtonProps={{ danger: true }}
-                    >
-                      <Button danger size="small" type="text" icon={<DisconnectOutlined />}>
-                        Clear data
-                      </Button>
-                    </Popconfirm>
+                <div
+                  className="flex items-center justify-between pt-2"
+                  style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}
+                >
+                  <div>
                     {deviceCredentials?.githubToken && !deviceCredentials?.isDemo && (
                       <Button danger size="small" type="text" onClick={handleUnlinkGithub}>
                         Remove key
@@ -289,50 +278,33 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             ),
             children: (
               <div className="space-y-3 pb-1">
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={applyNotionPreset}
-                    className={`px-3 py-2 rounded-md border text-left cursor-pointer transition-colors bg-transparent ${
-                      settings.editorLayout === 'notion'
-                        ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/30'
-                        : 'border-slate-200 dark:border-slate-700'
-                    }`}
+                <div>
+                  <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
+                    Default layout
+                  </Text>
+                  <Radio.Group
+                    value={settings.editorLayout}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      if (next === 'notion') applyNotionPreset();
+                      else if (next === 'classic') applyClassicPreset();
+                      else applyRawPreset();
+                    }}
+                    buttonStyle="solid"
+                    size="small"
+                    className="w-full grid grid-cols-3 text-center"
                   >
-                    <div className="text-xs font-semibold">Notion</div>
-                    <div className="text-[11px] text-slate-500">Centered</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={applyClassicPreset}
-                    className={`px-3 py-2 rounded-md border text-left cursor-pointer transition-colors bg-transparent ${
-                      settings.editorLayout === 'classic'
-                        ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/30'
-                        : 'border-slate-200 dark:border-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">Classic</div>
-                    <div className="text-[11px] text-slate-500">Full width</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={applyRawPreset}
-                    className={`px-3 py-2 rounded-md border text-left cursor-pointer transition-colors bg-transparent ${
-                      settings.editorLayout === 'raw'
-                        ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/30'
-                        : 'border-slate-200 dark:border-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">Raw</div>
-                    <div className="text-[11px] text-slate-500">Markdown</div>
-                  </button>
+                    <Radio.Button value="notion">Notion</Radio.Button>
+                    <Radio.Button value="classic">Classic</Radio.Button>
+                    <Radio.Button value="raw">Raw</Radio.Button>
+                  </Radio.Group>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
                       Width
-                    </label>
+                    </Text>
                     <Radio.Group
                       value={settings.editorWidth}
                       onChange={(e) => updateSettings({ editorWidth: e.target.value as EditorWidth })}
@@ -346,9 +318,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     </Radio.Group>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
                       Font
-                    </label>
+                    </Text>
                     <Radio.Group
                       value={settings.fontFamily}
                       onChange={(e) => updateSettings({ fontFamily: e.target.value as EditorFontFamily })}
@@ -362,9 +334,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     </Radio.Group>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
                       Size
-                    </label>
+                    </Text>
                     <Radio.Group
                       value={settings.fontSize}
                       onChange={(e) => updateSettings({ fontSize: e.target.value as EditorFontSize })}
@@ -379,9 +351,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     </Radio.Group>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
                       Line height
-                    </label>
+                    </Text>
                     <Radio.Group
                       value={settings.lineHeight}
                       onChange={(e) => updateSettings({ lineHeight: e.target.value as EditorLineHeight })}
@@ -396,8 +368,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200 dark:border-slate-800">
-                  <span className="text-xs font-medium">Reading stats bar</span>
+                <div
+                  className="flex items-center justify-between gap-2 pt-2"
+                  style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: 500 }}>Reading stats bar</Text>
                   <Switch
                     size="small"
                     checked={settings.showReadingStats}
@@ -435,23 +410,38 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   </Radio.Button>
                 </Radio.Group>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <span className="text-xs font-medium">Accent</span>
+                <div
+                  className="flex items-center justify-between pt-2"
+                  style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: 500 }}>Accent</Text>
                   <div className="flex items-center gap-2">
                     {ACCENT_COLORS.map((c) => (
                       <Tooltip key={c.key} title={c.label}>
-                        <button
-                          type="button"
+                        <Button
+                          type="text"
+                          shape="circle"
+                          size="small"
                           onClick={() => updateSettings({ accentColor: c.key as any })}
-                          className={`w-6 h-6 rounded-full flex items-center justify-center cursor-pointer border-none ${
-                            settings.accentColor === c.key ? 'ring-2 ring-offset-1 ring-slate-400' : ''
-                          }`}
-                          style={{ backgroundColor: c.color }}
-                        >
-                          {settings.accentColor === c.key && (
-                            <CheckOutlined className="text-white text-[10px]" />
-                          )}
-                        </button>
+                          aria-label={`Accent ${c.label}`}
+                          style={{
+                            width: 24,
+                            height: 24,
+                            minWidth: 24,
+                            padding: 0,
+                            backgroundColor: c.color,
+                            outline:
+                              settings.accentColor === c.key
+                                ? `2px solid ${token.colorTextSecondary}`
+                                : 'none',
+                            outlineOffset: 2
+                          }}
+                          icon={
+                            settings.accentColor === c.key ? (
+                              <CheckOutlined style={{ color: '#fff', fontSize: 10 }} />
+                            ) : null
+                          }
+                        />
                       </Tooltip>
                     ))}
                   </div>

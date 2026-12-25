@@ -1,15 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import {
+  App,
   Modal,
   Tabs,
   Button,
   Tag,
   Space,
   Popconfirm,
-  message,
   Spin,
   Empty,
-  Input
+  Input,
+  theme
 } from 'antd';
 import {
   DiffOutlined,
@@ -147,6 +148,8 @@ export const ChangesDiffModal: React.FC<ChangesDiffModalProps> = ({
   variant = 'modal'
 }) => {
   const { isDark } = useUserSettings();
+  const { message } = App.useApp();
+  const { token } = theme.useToken();
   const [activeTab, setActiveTab] = useState<'local' | 'github' | 'branch'>('local');
   const [commits, setCommits] = useState<CommitRecord[]>([]);
   const [selectedCommit, setSelectedCommit] = useState<CommitRecord | null>(null);
@@ -216,21 +219,23 @@ export const ChangesDiffModal: React.FC<ChangesDiffModalProps> = ({
         <div className="space-y-3 py-1">
           {/* Local Change Summary & Discard */}
           <div
-            className={`p-3 rounded-lg border space-y-2 ${
-              isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
-            }`}
+            className="p-3 rounded-lg space-y-2"
+            style={{
+              backgroundColor: token.colorFillAlter,
+              border: `1px solid ${token.colorBorderSecondary}`
+            }}
           >
             {isLocallyModified ? (
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <Tag variant="filled" color="orange" className="m-0 text-[11px] font-medium">
-                    Uncommitted
+                    Unstaged
                   </Tag>
                   <span className="text-[11px] font-mono text-emerald-600">+{additionsCount}</span>
                   <span className="text-[11px] font-mono text-rose-600">-{deletionsCount}</span>
                 </div>
                 <Popconfirm
-                  title="Discard working changes?"
+                  title="Discard unstaged changes?"
                   description="This reverts the editor and frontmatter back to the loaded version."
                   onConfirm={() => {
                     onDiscardLocalChanges();
@@ -241,15 +246,15 @@ export const ChangesDiffModal: React.FC<ChangesDiffModalProps> = ({
                   okButtonProps={{ danger: true }}
                 >
                   <Button danger size="small" icon={<UndoOutlined />}>
-                    Revert Draft
+                    Discard changes
                   </Button>
                 </Popconfirm>
               </div>
             ) : (
               <div className="flex items-center gap-2 text-xs">
-                <CheckCircleOutlined className="text-emerald-500 text-sm" />
-                <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
-                  Working draft matches <code>{branch}</code>.
+                <CheckCircleOutlined style={{ color: token.colorSuccess, fontSize: 14 }} />
+                <span>
+                  Working copy matches <code>{branch}</code>.
                 </span>
               </div>
             )}

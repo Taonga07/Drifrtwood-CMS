@@ -18,7 +18,7 @@ import {
   INSERT_UNORDERED_LIST_COMMAND
 } from '@lexical/list';
 import { $setBlocksType } from '@lexical/selection';
-import { Button, Tooltip, Select, Space, Divider } from 'antd';
+import { Button, Tooltip, Select, Space, Divider, theme } from 'antd';
 import {
   BoldOutlined,
   ItalicOutlined,
@@ -31,26 +31,22 @@ import {
   CommentOutlined,
   PictureOutlined,
   AppstoreAddOutlined,
-  DatabaseOutlined,
-  FormatPainterOutlined
+  DatabaseOutlined
 } from '@ant-design/icons';
-import { useUserSettings } from '../../context/UserSettingsContext';
 
 interface LexicalToolbarProps {
   onOpenShortcodeModal: () => void;
   onOpenDataModal?: () => void;
-  onOpenMediaPicker: () => void;
-  onOpenSettings?: () => void;
+  onOpenMediaPicker?: () => void;
 }
 
 export const LexicalToolbar: React.FC<LexicalToolbarProps> = ({
   onOpenShortcodeModal,
   onOpenDataModal,
-  onOpenMediaPicker,
-  onOpenSettings
+  onOpenMediaPicker
 }) => {
   const [editor] = useLexicalComposerContext();
-  const { settings, applyNotionPreset, applyClassicPreset } = useUserSettings();
+  const { token } = theme.useToken();
 
   const applyHeading = (level: string) => {
     editor.update(() => {
@@ -75,7 +71,14 @@ export const LexicalToolbar: React.FC<LexicalToolbarProps> = ({
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-1 p-2 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 select-none">
+    <div
+      className="flex flex-wrap items-center gap-1 p-2 select-none"
+      style={{
+        backgroundColor: token.colorFillAlter,
+        borderBottom: `1px solid ${token.colorBorderSecondary}`,
+        color: token.colorText
+      }}
+    >
       <Space orientation="horizontal" size={2} className="flex-wrap items-center">
         <Tooltip title="Undo (Ctrl+Z)">
           <Button
@@ -178,16 +181,18 @@ export const LexicalToolbar: React.FC<LexicalToolbarProps> = ({
 
         <Divider orientation="vertical" style={{ margin: '0 4px', height: '18px' }} />
 
-        <Tooltip title="Insert Image Asset">
-          <Button
-            size="small"
-            type="dashed"
-            icon={<PictureOutlined />}
-            onClick={onOpenMediaPicker}
-          >
-            Asset
-          </Button>
-        </Tooltip>
+        {onOpenMediaPicker && (
+          <Tooltip title="Insert Image Asset">
+            <Button
+              size="small"
+              type="dashed"
+              icon={<PictureOutlined />}
+              onClick={onOpenMediaPicker}
+            >
+              Asset
+            </Button>
+          </Tooltip>
+        )}
 
         <Tooltip title="Insert Hugo Shortcode (Carousel, Notice, Figure, etc.)">
           <Button
@@ -213,44 +218,6 @@ export const LexicalToolbar: React.FC<LexicalToolbarProps> = ({
           </Tooltip>
         )}
       </Space>
-
-      {/* Right side editor style and appearance controls */}
-      <div className="flex items-center gap-1.5 ml-auto">
-        <Tooltip title={settings.editorLayout === 'notion' ? 'Currently in Notion-like Mode (Click for Classic)' : 'Switch to Notion-like Centered Mode'}>
-          <button
-            type="button"
-            onClick={() => {
-              if (settings.editorLayout === 'notion') {
-                applyClassicPreset();
-              } else {
-                applyNotionPreset();
-              }
-            }}
-            className={`flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded cursor-pointer transition-colors ${
-              settings.editorLayout === 'notion'
-                ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300'
-                : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-300'
-            }`}
-          >
-            <span>📝</span>
-            <span>{settings.editorLayout === 'notion' ? 'Notion Mode' : 'Classic Mode'}</span>
-          </button>
-        </Tooltip>
-
-        {onOpenSettings && (
-          <Tooltip title="Customize Editor & Appearance">
-            <Button
-              size="small"
-              type="text"
-              icon={<FormatPainterOutlined className="text-blue-500" />}
-              onClick={onOpenSettings}
-              className="text-xs"
-            >
-              <span className="hidden sm:inline text-xs">Style</span>
-            </Button>
-          </Tooltip>
-        )}
-      </div>
     </div>
   );
 };

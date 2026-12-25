@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, Typography, Button, message, Alert } from 'antd';
+import { App, Modal, Typography, Button, Alert, theme } from 'antd';
 import { CopyOutlined, CodeOutlined } from '@ant-design/icons';
 import { generateHugoSnippet } from '../../services/dataParser';
 
@@ -18,6 +18,8 @@ export const HugoSnippetModal: React.FC<HugoSnippetModalProps> = ({
   filePath,
   parsedData
 }) => {
+  const { message } = App.useApp();
+  const { token } = theme.useToken();
   const { dotPath, templateExample } = generateHugoSnippet(filePath, parsedData);
 
   const copy = (text: string, label: string) => {
@@ -29,7 +31,7 @@ export const HugoSnippetModal: React.FC<HugoSnippetModalProps> = ({
     <Modal
       title={
         <div className="flex items-center gap-2">
-          <CodeOutlined className="text-blue-600" />
+          <CodeOutlined style={{ color: token.colorPrimary }} />
           <span>Hugo Template Usage for <code>{filePath}</code></span>
         </div>
       }
@@ -64,11 +66,19 @@ export const HugoSnippetModal: React.FC<HugoSnippetModalProps> = ({
         />
 
         <div>
-          <Text strong className="block text-slate-700 mb-1">
+          <Text strong className="block mb-1">
             Data Variable Identifier:
           </Text>
-          <div className="flex items-center justify-between bg-slate-100 p-2 rounded border border-slate-200 font-mono text-xs">
-            <span className="text-blue-700 font-bold">{dotPath}</span>
+          <div
+            className="flex items-center justify-between p-2 rounded font-mono text-xs"
+            style={{
+              backgroundColor: token.colorFillTertiary,
+              border: `1px solid ${token.colorBorderSecondary}`
+            }}
+          >
+            <Text strong style={{ color: token.colorPrimary, fontFamily: 'monospace' }}>
+              {dotPath}
+            </Text>
             <Button
               size="small"
               type="text"
@@ -82,23 +92,31 @@ export const HugoSnippetModal: React.FC<HugoSnippetModalProps> = ({
 
         <div>
           <div className="flex items-center justify-between mb-1">
-            <Text strong className="text-slate-700">
-              Sample Hugo Layout / Shortcode Snippet:
-            </Text>
-            <span className="text-[11px] text-slate-400">Go HTML Template</span>
+            <Text strong>Sample Hugo Layout / Shortcode Snippet:</Text>
+            <Text type="secondary" style={{ fontSize: 11 }}>Go HTML Template</Text>
           </div>
 
-          <pre className="bg-slate-900 text-slate-100 p-3.5 rounded-lg overflow-x-auto font-mono text-xs leading-relaxed">
+          <pre
+            className="p-3.5 rounded-lg overflow-x-auto font-mono text-xs leading-relaxed"
+            style={{
+              backgroundColor: token.colorBgLayout,
+              border: `1px solid ${token.colorBorderSecondary}`,
+              color: token.colorText
+            }}
+          >
             {templateExample}
           </pre>
         </div>
 
-        <div className="bg-amber-50 border border-amber-200 p-2.5 rounded text-amber-800 text-[11px] space-y-1">
-          <span className="font-semibold block">Pro Tip:</span>
-          <span>
-            You can embed this in single-page layouts (e.g. <code>layouts/index.html</code>), theme partials (e.g. <code>layouts/partials/team.html</code>), or create custom Hugo shortcodes to render this data dynamically inside your Markdown articles!
-          </span>
-        </div>
+        <Alert
+          type="warning"
+          title="Pro Tip"
+          description={
+            <span className="text-[11px]">
+              You can embed this in single-page layouts (e.g. <code>layouts/index.html</code>), theme partials (e.g. <code>layouts/partials/team.html</code>), or create custom Hugo shortcodes to render this data dynamically inside your Markdown articles.
+            </span>
+          }
+        />
       </div>
     </Modal>
   );

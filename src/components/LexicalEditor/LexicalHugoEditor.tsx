@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { RichTextPlugin } from '@lexical/react/LexicalRichTextPlugin';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
@@ -24,18 +25,15 @@ import {
 import { HugoShortcodeNode, $createHugoShortcodeNode } from './HugoShortcodeNode';
 import { HUGO_TRANSFORMERS } from './HugoMarkdownTransformers';
 import {
+  App,
   Button,
   Space,
-  Modal,
-  Input,
   Tooltip,
   Badge,
   Segmented,
-  message
+  theme
 } from 'antd';
 import {
-  CloudUploadOutlined,
-  DatabaseOutlined,
   SettingOutlined,
   CodeOutlined,
   RollbackOutlined,
@@ -72,7 +70,6 @@ interface LexicalHugoEditorProps {
   initialEditorMode?: 'visual' | 'raw';
   branch: string;
   onSave: (path: string, rawContent: string, commitMsg: string) => Promise<void>;
-  onCommit?: (path: string, rawContent: string, commitMsg: string) => Promise<void>;
   onClose: () => void;
   onNavigateDashboard?: () => void;
   availableMedia?: LexicalMediaEntry[];
@@ -86,6 +83,8 @@ interface LexicalHugoEditorProps {
   schema?: SiteSchemaBundle;
   layoutFiles?: HugoLayoutFile[];
   dataFiles?: HugoDataFile[];
+  headerLeftTarget?: HTMLDivElement | null;
+  headerRightTarget?: HTMLDivElement | null;
 }
 
 // Inner plugin to initialize editor state from markdown string
@@ -134,7 +133,6 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
   initialEditorMode,
   branch,
   onSave,
-  onCommit,
   onClose,
   onNavigateDashboard,
   availableMedia = [],
@@ -147,7 +145,9 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
   onSwitchBranch,
   schema,
   layoutFiles = [],
-  dataFiles = []
+  dataFiles = [],
+  headerLeftTarget,
+  headerRightTarget
 }) => {
   const realShortcodes = useMemo(
     () => layoutFiles.filter((f) => f.kind === 'shortcode').map(layoutFileToShortcodeSchema),
@@ -190,6 +190,8 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
     return undefined;
   }, [realShortcodes]);
   const { settings, isDark } = useUserSettings();
+  const { message } = App.useApp();
+  const { token } = theme.useToken();
   const [frontmatter, setFrontmatter] = useState<HugoFrontmatter>(file.frontmatter);
   const [markdownBody, setMarkdownBody] = useState<string>(file.content);
   const [rawText, setRawText] = useState<string>(file.raw);
@@ -200,10 +202,6 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
   });
   const [shortcodeModalOpen, setShortcodeModalOpen] = useState<boolean>(false);
   const [dataModalOpen, setDataModalOpen] = useState<boolean>(false);
-
-  // Commit Modal & shared commit message
-  const [commitModalOpen, setCommitModalOpen] = useState<boolean>(false);
-  const [commitMessage, setCommitMessage] = useState<string>(`Update ${file.name}`);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
   useEffect(() => {
@@ -258,7 +256,6 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
     setFrontmatter(file.frontmatter);
     setMarkdownBody(file.content);
     setRawText(file.raw);
-    setCommitMessage(`Update ${file.name}`);
     if (lexicalEditorRef.current) {
       lexicalEditorRef.current.update(() => {
         loadHugoMarkdownIntoLexical(file.content);
@@ -363,30 +360,9 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
         editorMode === 'raw'
           ? rawText
           : serializeHugoFile(frontmatter, markdownBody, file.format);
-      await onSave(file.path, finalRaw, commitMessage.trim() || `Update ${file.name}`);
+      await onSave(file.path, finalRaw, `Update ${file.name}`);
     } catch (e: any) {
       message.error(`Stage failed: ${e.message}`);
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const executeCommit = async () => {
-    const trimmedMessage = commitMessage.trim() || `Update ${file.name}`;
-    setIsSaving(true);
-    try {
-      const finalRaw =
-        editorMode === 'raw'
-          ? rawText
-          : serializeHugoFile(frontmatter, markdownBody, file.format);
-      if (onCommit) {
-        await onCommit(file.path, finalRaw, trimmedMessage);
-      } else {
-        await onSave(file.path, finalRaw, trimmedMessage);
-      }
-      setCommitModalOpen(false);
-    } catch (e: any) {
-      message.error(`Commit failed: ${e.message}`);
     } finally {
       setIsSaving(false);
     }
@@ -467,132 +443,122 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
     }
   };
 
-  return (
-    <div className={`flex flex-col h-full min-h-0 select-text transition-colors ${
-      isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'
-    }`}>
-      {/* Sleek Single-Row Document Toolbar (sits cleanly beneath AppHeader) */}
-      <div
-        className={`h-11 shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 border-b overflow-x-auto transition-colors ${
-          isDark
-            ? 'bg-slate-900/95 border-slate-800 text-slate-100'
-            : 'bg-white border-slate-200 text-slate-800'
-        }`}
+  const headerLeftContent = (
+    <>
+      <Button
+        type="text"
+        size="small"
+        icon={<RollbackOutlined />}
+        onClick={onClose}
+        style={{ flexShrink: 0 }}
       >
-        <div className="flex items-center gap-2 min-w-0 shrink">
+        Back
+      </Button>
+      <span style={{ color: token.colorTextTertiary, userSelect: 'none', flexShrink: 0 }}>/</span>
+      <span
+        title={file.path}
+        className="text-xs font-mono truncate"
+        style={{ color: token.colorTextSecondary, maxWidth: 360 }}
+      >
+        {file.path}
+      </span>
+      {isLocallyModified && (
+        <span
+          className="text-[11px] font-medium shrink-0 hidden sm:inline"
+          style={{ color: token.colorWarning }}
+        >
+          · Unsaved
+        </span>
+      )}
+    </>
+  );
+
+  const headerRightContent = (
+    <>
+      <Segmented
+        size="small"
+        value={editorMode}
+        onChange={(val) => handleSwitchEditorMode(val as 'visual' | 'raw')}
+        options={[
+          { label: 'Visual', value: 'visual', icon: <FileTextOutlined /> },
+          { label: 'Raw', value: 'raw', icon: <CodeOutlined /> }
+        ]}
+      />
+
+      <Tooltip title={isLocallyModified ? 'Unstaged changes — view diff' : 'View changes & history'}>
+        <Badge dot={isLocallyModified} offset={[-2, 2]} color={token.colorWarning}>
           <Button
-            type="text"
             size="small"
-            icon={<RollbackOutlined />}
-            onClick={onClose}
-            className={`shrink-0 ${isDark ? 'text-slate-300 hover:text-white' : 'text-slate-600'}`}
-          >
-            Back
-          </Button>
-          <span className="text-slate-300 dark:text-slate-700 select-none shrink-0">/</span>
-          <span
-            title={file.path}
-            className={`text-xs font-mono truncate max-w-[160px] sm:max-w-[280px] lg:max-w-[380px] ${
-              isDark ? 'text-slate-300' : 'text-slate-600'
-            }`}
-          >
-            {file.path}
-          </span>
-          {isLocallyModified && (
-            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 shrink-0 hidden sm:inline">
-              · Unsaved
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Segmented
-            size="small"
-            value={editorMode}
-            onChange={(val) => handleSwitchEditorMode(val as 'visual' | 'raw')}
-            options={[
-              { label: 'Visual', value: 'visual', icon: <FileTextOutlined /> },
-              { label: 'Raw', value: 'raw', icon: <CodeOutlined /> }
-            ]}
-          />
-
-          {editorMode === 'visual' && settings.editorLayout !== 'classic' && (
-            <>
-              <Tooltip title="Insert shortcode block">
-                <Button
-                  size="small"
-                  icon={<CodeOutlined />}
-                  onClick={() => setShortcodeModalOpen(true)}
-                >
-                  <span className="hidden lg:inline">Shortcode</span>
-                </Button>
-              </Tooltip>
-              <Tooltip title="Insert Hugo data">
-                <Button
-                  size="small"
-                  icon={<DatabaseOutlined />}
-                  onClick={() => setDataModalOpen(true)}
-                >
-                  <span className="hidden lg:inline">Data</span>
-                </Button>
-              </Tooltip>
-            </>
-          )}
-
-          <Tooltip title={isLocallyModified ? 'Uncommitted changes — view diff' : 'View changes & history'}>
-            <Badge dot={isLocallyModified} offset={[-2, 2]} color="#eab308">
-              <Button
-                size="small"
-                type={rightPanel === 'changes' ? 'primary' : 'default'}
-                ghost={rightPanel === 'changes'}
-                icon={
-                  <DiffOutlined
-                    className={
-                      isLocallyModified && rightPanel !== 'changes' ? 'text-amber-500' : ''
-                    }
-                  />
+            type={rightPanel === 'changes' ? 'primary' : 'default'}
+            ghost={rightPanel === 'changes'}
+            icon={
+              <DiffOutlined
+                style={
+                  isLocallyModified && rightPanel !== 'changes'
+                    ? { color: token.colorWarning }
+                    : undefined
                 }
-                onClick={() => toggleRightPanel('changes')}
-              >
-                <span className="hidden lg:inline">Changes</span>
-              </Button>
-            </Badge>
-          </Tooltip>
-
-          <Tooltip title="Properties (frontmatter)">
-            <Button
-              size="small"
-              type={rightPanel === 'frontmatter' ? 'primary' : 'default'}
-              ghost={rightPanel === 'frontmatter'}
-              icon={<SettingOutlined />}
-              onClick={() => toggleRightPanel('frontmatter')}
-            >
-              <span className="hidden lg:inline">Properties</span>
-            </Button>
-          </Tooltip>
-
-          <Tooltip title="Stage changes locally">
-            <Button
-              size="small"
-              icon={<SaveOutlined />}
-              loading={isSaving}
-              disabled={!isLocallyModified}
-              onClick={handleStage}
-            >
-              <span className="hidden lg:inline">Stage</span>
-            </Button>
-          </Tooltip>
-
-          <Button
-            type="primary"
-            size="small"
-            icon={<CloudUploadOutlined />}
-            onClick={() => setCommitModalOpen(true)}
+              />
+            }
+            onClick={() => toggleRightPanel('changes')}
           >
-            Commit
+            <span className="hidden lg:inline">Changes</span>
           </Button>
+        </Badge>
+      </Tooltip>
+
+      <Tooltip title="Properties (frontmatter)">
+        <Button
+          size="small"
+          type={rightPanel === 'frontmatter' ? 'primary' : 'default'}
+          ghost={rightPanel === 'frontmatter'}
+          icon={<SettingOutlined />}
+          onClick={() => toggleRightPanel('frontmatter')}
+        >
+          <span className="hidden lg:inline">Properties</span>
+        </Button>
+      </Tooltip>
+
+      <Tooltip title="Stage changes locally (commit from Dashboard)">
+        <Button
+          type="primary"
+          size="small"
+          icon={<SaveOutlined />}
+          loading={isSaving}
+          disabled={!isLocallyModified}
+          onClick={handleStage}
+        >
+          Stage
+        </Button>
+      </Tooltip>
+    </>
+  );
+
+  const useUnifiedHeader = Boolean(headerLeftTarget && headerRightTarget);
+
+  return (
+    <div
+      className="flex flex-col h-full min-h-0 select-text transition-colors"
+      style={{ backgroundColor: token.colorBgLayout, color: token.colorText }}
+    >
+      {useUnifiedHeader ? (
+        <>
+          {createPortal(headerLeftContent, headerLeftTarget!)}
+          {createPortal(headerRightContent, headerRightTarget!)}
+        </>
+      ) : (
+        <div
+          className="h-11 shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 overflow-x-auto"
+          style={{
+            backgroundColor: token.colorBgContainer,
+            borderBottom: `1px solid ${token.colorBorderSecondary}`,
+            color: token.colorText
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0 shrink">{headerLeftContent}</div>
+          <div className="flex items-center gap-1.5 shrink-0">{headerRightContent}</div>
         </div>
-      </div>
+      )}
 
       {/* Main Work Area */}
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
@@ -631,13 +597,7 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
                   <LexicalToolbar
                     onOpenShortcodeModal={() => setShortcodeModalOpen(true)}
                     onOpenDataModal={() => setDataModalOpen(true)}
-                    onOpenMediaPicker={() => {
-                      if (onOpenMediaLibrary) {
-                        onOpenMediaLibrary();
-                      } else {
-                        setShortcodeModalOpen(true);
-                      }
-                    }}
+                    onOpenMediaPicker={onOpenMediaLibrary}
                   />
                 ) : (
                   <LexicalFloatingToolbar />
@@ -764,9 +724,11 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
         {/* Mutually Exclusive Right Toggleable Side Panel */}
         {rightPanel !== 'none' && (
           <aside
-            className={`w-full sm:w-[390px] lg:w-[430px] shrink-0 h-full border-l flex flex-col overflow-hidden ${
-              isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-            }`}
+            className="w-full sm:w-[390px] lg:w-[430px] shrink-0 h-full flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: token.colorBgContainer,
+              borderLeft: `1px solid ${token.colorBorderSecondary}`
+            }}
           >
             {rightPanel === 'frontmatter' ? (
               <FrontmatterDrawer
@@ -795,9 +757,6 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
                 repo={repoName || 'my-hugo-site'}
                 onDiscardLocalChanges={handleDiscardLocalChanges}
                 onRestoreCommitVersion={handleRestoreCommitVersion}
-                commitMessage={commitMessage}
-                onCommitMessageChange={setCommitMessage}
-                onCommit={executeCommit}
                 isSaving={isSaving}
               />
             )}
@@ -808,22 +767,23 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
       {/* Minimal Editor Footer */}
       {settings.showReadingStats && (
         <footer
-          className={`flex flex-wrap items-center justify-between px-4 py-1.5 border-t text-xs transition-colors ${
-            isDark
-              ? 'bg-slate-900 border-slate-800 text-slate-400'
-              : 'bg-white border-slate-200 text-slate-500'
-          }`}
+          className="flex flex-wrap items-center justify-between px-4 py-1.5 text-xs"
+          style={{
+            backgroundColor: token.colorBgContainer,
+            borderTop: `1px solid ${token.colorBorderSecondary}`,
+            color: token.colorTextSecondary
+          }}
         >
           <Space size="middle" className="flex-wrap">
             <span>
-              <strong className={isDark ? 'text-slate-200' : 'text-slate-700'}>{stats.words}</strong> words
+              <strong style={{ color: token.colorText }}>{stats.words}</strong> words
             </span>
             <span>
-              <strong className={isDark ? 'text-slate-200' : 'text-slate-700'}>{stats.readingTimeString}</strong> read
+              <strong style={{ color: token.colorText }}>{stats.readingTimeString}</strong> read
             </span>
           </Space>
           <span className="flex items-center gap-1 text-[11px]">
-            <CheckCircleOutlined className="text-emerald-500" />
+            <CheckCircleOutlined style={{ color: token.colorSuccess }} />
             <span>{isLocallyModified ? 'Unstaged edits' : 'Up to date'}</span>
           </span>
         </footer>
@@ -845,55 +805,6 @@ export const LexicalHugoEditor: React.FC<LexicalHugoEditorProps> = ({
         onClose={() => setDataModalOpen(false)}
         onInsert={insertSnippetAtCursor}
       />
-
-      {/* Commit Modal */}
-      <Modal
-        title={
-          <Space>
-            <CloudUploadOutlined className="text-blue-600" />
-            <span>Commit Changes</span>
-          </Space>
-        }
-        open={commitModalOpen}
-        onCancel={() => setCommitModalOpen(false)}
-        onOk={executeCommit}
-        okText={isSaving ? 'Saving...' : 'Commit'}
-        confirmLoading={isSaving}
-        okButtonProps={{ disabled: !commitMessage.trim() }}
-      >
-        <div className="py-2 space-y-4">
-          <p className="text-xs text-slate-500 m-0">
-            Add a commit message to commit this file to the active branch or folder. Use Stage to keep edits local without committing.
-          </p>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Commit Message
-            </label>
-            <Input.TextArea
-              rows={3}
-              value={commitMessage}
-              onChange={(e) => setCommitMessage(e.target.value)}
-              placeholder="E.g. docs(posts): update article copy"
-            />
-          </div>
-
-          <div
-            className={`p-3 rounded border space-y-2 text-xs ${
-              isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
-            }`}
-          >
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Target File:</span>
-              <span className="font-mono truncate">{file.path}</span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Target Branch:</span>
-              <span className="font-mono text-blue-600">{branch}</span>
-            </div>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 };
