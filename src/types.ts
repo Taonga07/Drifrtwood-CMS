@@ -1,3 +1,41 @@
+export type ThemeMode = 'light' | 'dark' | 'system';
+export type AccentColor = 'indigo' | 'blue' | 'emerald' | 'amber' | 'purple' | 'rose';
+export type EditorWidth = 'narrow' | 'standard' | 'full';
+export type EditorFontFamily = 'sans' | 'serif' | 'mono';
+export type EditorFontSize = 'sm' | 'md' | 'lg';
+export type EditorLineHeight = 'compact' | 'normal' | 'relaxed';
+
+export interface UserSettings {
+  themeMode: ThemeMode;
+  accentColor: AccentColor;
+  editorWidth: EditorWidth;
+  fontFamily: EditorFontFamily;
+  fontSize: EditorFontSize;
+  lineHeight: EditorLineHeight;
+  showReadingStats: boolean;
+  spellCheck: boolean;
+}
+
+export const DEFAULT_USER_SETTINGS: UserSettings = {
+  themeMode: 'light',
+  accentColor: 'indigo',
+  editorWidth: 'standard',
+  fontFamily: 'sans',
+  fontSize: 'md',
+  lineHeight: 'relaxed',
+  showReadingStats: true,
+  spellCheck: true
+};
+
+export const ACCENT_HEX: Record<AccentColor, string> = {
+  indigo: '#4f46e5',
+  blue: '#2563eb',
+  emerald: '#059669',
+  amber: '#d97706',
+  purple: '#7c3aed',
+  rose: '#e11d48'
+};
+
 export interface HugoFrontmatter {
   title?: string;
   date?: string;
@@ -22,13 +60,12 @@ export interface HugoFile {
   path: string;
   sha: string;
   size: number;
-  type: 'post' | 'page' | 'archetype' | 'config' | 'media' | 'other';
-  section: string; // e.g. 'posts', 'pages', 'docs'
+  type: 'post' | 'page' | 'archetype' | 'other';
+  section: string;
   frontmatter: HugoFrontmatter;
-  content: string; // markdown body
-  raw: string; // full raw content including delimiters
+  content: string;
+  raw: string;
   format: 'yaml' | 'toml' | 'json';
-  lastModified?: string;
 }
 
 export interface HugoDataFile {
@@ -39,28 +76,9 @@ export interface HugoDataFile {
   format: 'yaml' | 'json' | 'toml';
   parsed: any;
   raw: string;
-  lastModified?: string;
   hasSchema?: boolean;
   schema?: BlockSchemaDef;
   schemaError?: string;
-}
-
-export interface HugoArchetype {
-  name: string;
-  path: string;
-  content: string;
-  frontmatter: HugoFrontmatter;
-}
-
-export interface HugoConfig {
-  baseURL?: string;
-  title?: string;
-  languageCode?: string;
-  theme?: string | string[];
-  paginate?: number;
-  params?: Record<string, any>;
-  raw?: string;
-  path?: string;
 }
 
 export interface HugoMediaItem {
@@ -68,193 +86,21 @@ export interface HugoMediaItem {
   path: string;
   sha: string;
   size: number;
-  download_url?: string;
   url: string;
-  dimensions?: { width: number; height: number };
 }
 
-export type DeploymentTarget = 'github_pages' | 'local';
+export type HugoLayoutKind = 'shortcode' | 'partial' | 'template' | 'archetype';
 
-export interface GitHubUser {
-  login: string;
-  id: number | string;
-  avatar_url: string;
+export interface HugoLayoutFile {
+  path: string;
   name: string;
-  email?: string;
-  html_url?: string;
-  role?: string;
-}
-
-export interface GitHubRepo {
-  id: number | string;
-  name: string;
-  full_name: string;
-  subdomain?: string;
-  domains?: string[];
-  owner: {
-    login: string;
-    avatar_url: string;
-  };
-  private: boolean;
-  default_branch: string;
-  description: string | null;
-  html_url: string;
-  updated_at: string;
-  framework?: string;
-}
-
-export interface GitHubBranch {
-  name: string;
-  commitSha: string;
-  isDefault?: boolean;
-  environment?: 'production' | 'preview';
-  deploymentUrl?: string;
-}
-
-export type WebsiteOnlineStatus = 'online' | 'building' | 'offline' | 'degraded';
-
-export interface ConnectedWebsite {
-  id: string;
-  name: string;
-  description: string;
-  theme: string; // e.g. 'PaperMod', 'Congo', 'Blowfish', 'Hugo Book', 'Terminal'
-  hugoVersion: string; // e.g. 'v0.124.0 Extended'
-  releaseVersion: string; // e.g. 'v2.1.0'
-  commitSha?: string;
-  status: WebsiteOnlineStatus;
-  statusCode: number; // 200, 301, 503, etc.
-  latencyMs?: number;
-  liveUrl: string; // e.g. 'https://owner.github.io/repo' or 'local://folder'
-  previewUrl?: string;
-  storageMode: 'local' | 'local_folder' | 'github';
-  deploymentTarget: DeploymentTarget;
-  buildCommand?: string;
-  destinationDir?: string;
-  localFolderName?: string;
-  localFolderMode?: 'handle' | 'snapshot';
-  repository?: {
-    owner: string;
-    name: string;
-    full_name: string;
-    branch: string;
-  };
-  lastDeployedAt: string;
-  postCount: number;
-  pageCount: number;
-  dataFilesCount: number;
-  mediaCount: number;
-  sslEnabled: boolean;
-  subdomain?: string;
-  customDomain?: string;
-  createdAt: string;
-}
-
-export interface CreateWebsiteInput {
-  name: string;
-  description?: string;
-  subdomain: string;
-  theme: string;
-  hugoVersion: string;
-  storageMode: 'local' | 'local_folder' | 'github';
-  deploymentTarget: DeploymentTarget;
-  siteTitle?: string;
-  authorName?: string;
-  languageCode?: string;
-  baseURL?: string;
-  seedTemplate?: 'blog' | 'docs' | 'portfolio' | 'minimal';
-  repoPrivate?: boolean;
-}
-
-export interface EditorialBranch {
-  name: string;
-  title: string;
-  associatedFilePath?: string;
-  status: 'draft' | 'in_review' | 'ready_to_merge' | 'merged';
-  createdAt: string;
-  lastModified: string;
-  author: string;
-  previewUrl: string;
-  baseBranch: string;
-  diffSummary?: {
-    additions: number;
-    deletions: number;
-  };
-}
-
-export interface CommitFileChange {
-  filename: string;
-  status: 'added' | 'modified' | 'deleted' | 'renamed';
-  additions: number;
-  deletions: number;
-  patch?: string;
-  previousContent?: string;
-  currentContent?: string;
-}
-
-export interface CommitRecord {
+  kind: HugoLayoutKind;
   sha: string;
-  message: string;
-  author: string;
-  avatarUrl?: string;
-  date: string;
-  branch: string;
-  patch?: string;
-  filesChanged?: string[];
-  detailedFiles?: CommitFileChange[];
-  stats?: {
-    total: number;
-    additions: number;
-    deletions: number;
-  };
-  deployStatus?: 'success' | 'building' | 'queued';
-  deploymentUrl?: string;
-}
-
-export interface DeploymentWorkflow {
-  id: string;
-  source: 'github_actions' | 'local';
-  commitSha: string;
-  commitMessage: string;
-  branch: string;
-  status: 'building' | 'success' | 'failed' | 'queued';
-  startedAt: string;
-  completedAt?: string;
-  duration?: string;
-  deployUrl?: string;
-  logs?: string[];
-}
-
-export interface AuthState {
-  isAuthenticated: boolean;
-  mode: 'github_pat' | 'local' | 'demo';
-  token?: string;
-  user?: GitHubUser;
-  commitAuthorName?: string;
-  commitAuthorEmail?: string;
-  selectedRepo?: GitHubRepo;
-  selectedBranch: string;
-}
-
-export type ThemeMode = 'light' | 'dark' | 'system';
-export type EditorLayoutPreset = 'notion' | 'classic' | 'compact' | 'raw';
-export type EditorFontFamily = 'sans' | 'serif' | 'mono';
-export type EditorFontSize = 'sm' | 'md' | 'lg' | 'xl';
-export type EditorLineHeight = 'compact' | 'normal' | 'relaxed';
-export type ShortcodeBlockStyle = 'tinted' | 'notion' | 'outline';
-export type EditorWidth = 'narrow' | 'standard' | 'full';
-
-export interface UserSettings {
-  themeMode: ThemeMode;
-  accentColor: 'blue' | 'indigo' | 'emerald' | 'amber' | 'purple' | 'rose';
-  editorLayout: EditorLayoutPreset;
-  editorWidth: EditorWidth;
-  fontFamily: EditorFontFamily;
-  fontSize: EditorFontSize;
-  lineHeight: EditorLineHeight;
-  shortcodeBlockStyle: ShortcodeBlockStyle;
-  showReadingStats: boolean;
-  spellCheck: boolean;
-  highlightActiveLine: boolean;
+  size: number;
+  raw: string;
+  hasSchema: boolean;
+  schema?: BlockSchemaDef;
+  schemaError?: string;
 }
 
 export type SchemaFieldType =
@@ -281,22 +127,29 @@ export interface SchemaFieldDef {
   patternMessage?: string;
 }
 
-export type FrontmatterFilterOperator =
-  | 'equals'
-  | 'contains'
-  | 'regex'
-  | 'exists'
-  | 'before'
-  | 'after'
-  | 'gt'
-  | 'lt';
+export type BlockDisplayMode = 'card' | 'callout' | 'inline' | 'media' | 'minimal';
+
+export interface BlockSchemaDef {
+  label?: string;
+  description?: string;
+  mode?: 'list' | 'object';
+  display?: BlockDisplayMode;
+  selfClosing?: boolean;
+  allowedShortcodes?: string[];
+  options?: {
+    editable?: boolean;
+    allowRawToggle?: boolean;
+  };
+  params?: SchemaFieldDef[];
+}
+
+export type FrontmatterFilterOperator = 'equals' | 'contains' | 'regex' | 'exists';
 
 export interface FrontmatterFilterRule {
   id: string;
   field: string;
   operator: FrontmatterFilterOperator;
   value: string;
-  exclude?: boolean;
 }
 
 export type SidebarIconName =
@@ -307,18 +160,13 @@ export type SidebarIconName =
   | 'folder'
   | 'book'
   | 'tag'
-  | 'team'
-  | 'table'
-  | 'code'
-  | 'shop'
-  | 'calendar';
+  | 'code';
 
-export interface SidebarItemConfig {
+export interface CollectionSchema {
   id: string;
   label: string;
   icon: SidebarIconName;
   visible: boolean;
-  kind: 'pages' | 'media' | 'data' | 'raw';
   pathPrefix: string;
   excludePaths?: string;
   extensions?: string;
@@ -328,9 +176,32 @@ export interface SidebarItemConfig {
   tagFilter?: string;
   formatFilter?: 'all' | 'yaml' | 'json' | 'toml';
   frontmatterFilters?: FrontmatterFilterRule[];
+  archetype?: string;
+  defaultLayout?: string;
+  slugPattern?: string;
+  fields?: SchemaFieldDef[];
 }
 
-export interface ConfigSchema {
+export type DashboardMetricKey =
+  | 'pages'
+  | 'drafts'
+  | 'media'
+  | 'data'
+  | 'shortcodes'
+  | 'missingSchemas'
+  | 'localChanges';
+
+export interface DashboardWidgetSchema {
+  id: string;
+  title: string;
+  kind: 'stat' | 'collection_shortcut';
+  metric?: DashboardMetricKey;
+  collectionId?: string;
+  description?: string;
+}
+
+export interface SiteSchemaBundle {
+  version: number;
   mediaPath: string;
   contentPath: string;
   dataPath: string;
@@ -339,140 +210,120 @@ export interface ConfigSchema {
   shortcodesPath: string;
   partialsPath: string;
   archetypesPath: string;
-  enableDashboardPage: boolean;
-  enablePagesPage: boolean;
-  enableMediaPage: boolean;
-  enableDataPage: boolean;
-  sidebarItems?: SidebarItemConfig[];
-  productionBranch?: string;
-  configFields?: SchemaFieldDef[];
-}
-
-export interface PageSchema {
-  id: string;
-  name: string;
-  section: string;
-  folder: string;
-  archetype: string;
-  defaultLayout?: string;
-  allowedTemplates: string[];
-  allowedShortcodes: string[];
-  allowedPartials: string[];
-  fields: SchemaFieldDef[];
-}
-
-export interface ShortcodeSchema {
-  id: string;
-  name: string;
-  label: string;
-  description?: string;
-  selfClosing: boolean;
-  params: SchemaFieldDef[];
-}
-
-export interface TemplateSchema {
-  id: string;
-  name: string;
-  label: string;
-  path: string;
-  description?: string;
-  fields: SchemaFieldDef[];
-}
-
-export interface PartialSchema {
-  id: string;
-  name: string;
-  label: string;
-  path: string;
-  description?: string;
-  params: SchemaFieldDef[];
-}
-
-export interface DataSchema {
-  id: string;
-  name: string;
-  label: string;
-  description?: string;
-  pathPattern: string;
-  mode: 'list' | 'object';
-  fields: SchemaFieldDef[];
-}
-
-export interface SiteSchemaBundle {
-  config: ConfigSchema;
-  pages: PageSchema[];
-  shortcodes: ShortcodeSchema[];
-  templates: TemplateSchema[];
-  partials: PartialSchema[];
-  dataSchemas: DataSchema[];
-}
-
-export interface SchemaExportBundle {
-  format: 'driftwood-schemas';
-  version: 1;
-  exportedAt: string;
-  workspaceSchema: ConfigSchema;
+  dashboardWidgets: DashboardWidgetSchema[];
+  collections: CollectionSchema[];
+  configFields: SchemaFieldDef[];
   dataSchemas: Record<string, BlockSchemaDef>;
+  templateSchemas: Record<string, BlockSchemaDef>;
   shortcodeSchemas: Record<string, BlockSchemaDef>;
 }
 
-export interface BranchComparisonResult {
-  baseBranch: string;
-  headBranch: string;
-  status: 'ahead' | 'behind' | 'identical' | 'diverged';
-  aheadBy: number;
-  behindBy: number;
-  totalCommits: number;
-  files: CommitFileChange[];
-}
-
-export type LexicalBlockDisplay = 'card' | 'callout' | 'inline' | 'media' | 'code' | 'minimal' | 'label';
-export type LexicalBlockAccent = 'slate' | 'blue' | 'emerald' | 'amber' | 'rose' | 'violet';
-
-export interface LexicalBlockOptions {
-  editable: boolean;
-  allowRawToggle: boolean;
-  allowDuplicate: boolean;
-  allowDelete: boolean;
-  allowInsertBelow: boolean;
-  allowCopy: boolean;
-  allowBodyEdit: boolean;
-  previewMedia?: boolean;
-  collapsedByDefault?: boolean;
-}
-
-export interface BlockSchemaDef {
-  label?: string;
-  description?: string;
-  mode?: 'list' | 'object';
-  display?: LexicalBlockDisplay;
-  accent?: LexicalBlockAccent;
-  selfClosing?: boolean;
-  defaultLayout?: string;
-  allowedTemplates?: string[];
-  allowedShortcodes?: string[];
-  allowedPartials?: string[];
-  options?: Partial<LexicalBlockOptions>;
-  params?: SchemaFieldDef[];
-}
-
-export type HugoLayoutKind = 'shortcode' | 'partial' | 'template' | 'archetype';
-
-export interface HugoLayoutFile {
+export interface RawFileEntry {
   path: string;
   name: string;
-  kind: HugoLayoutKind;
-  sha: string;
-  size: number;
+  kind: 'content' | 'data' | 'layout' | 'config' | 'schema';
   raw: string;
-  hasSchema: boolean;
-  schema?: BlockSchemaDef;
-  schemaError?: string;
+  size: number;
+  sha?: string;
+}
+
+export interface GitHubUser {
+  login: string;
+  id: number | string;
+  avatar_url: string;
+  name: string;
+  email?: string;
+  html_url?: string;
+}
+
+export interface GitHubRepo {
+  id: number | string;
+  name: string;
+  full_name: string;
+  owner: { login: string; avatar_url: string };
+  private: boolean;
+  default_branch: string;
+  description: string | null;
+  html_url: string;
+  updated_at: string;
+}
+
+export interface GitHubBranch {
+  name: string;
+  commitSha: string;
+  isDefault?: boolean;
+}
+
+export interface ConnectedWebsite {
+  id: string;
+  name: string;
+  description: string;
+  theme: string;
+  hugoVersion: string;
+  liveUrl: string;
+  storageMode: 'local' | 'local_folder' | 'github';
+  localFolderName?: string;
+  repository?: {
+    owner: string;
+    name: string;
+    full_name: string;
+    branch: string;
+  };
+  lastSyncedAt: string;
+  postCount: number;
+  pageCount: number;
+  dataFilesCount: number;
+  mediaCount: number;
+  createdAt: string;
+}
+
+export interface CreateWebsiteInput {
+  name: string;
+  description?: string;
+  subdomain: string;
+  theme: string;
+  storageMode: 'local' | 'local_folder' | 'github';
+  seedTemplate?: 'blog' | 'docs' | 'portfolio' | 'minimal';
+  repoPrivate?: boolean;
+}
+
+export interface DeviceCredentials {
+  githubToken?: string;
+  githubUser?: GitHubUser;
+  commitAuthorName: string;
+  commitAuthorEmail?: string;
+}
+
+export interface CommitFileChange {
+  filename: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+  additions: number;
+  deletions: number;
+  patch?: string;
+}
+
+export interface CommitRecord {
+  sha: string;
+  message: string;
+  author: string;
+  avatarUrl?: string;
+  date: string;
+  branch: string;
+  filesChanged?: string[];
+  detailedFiles?: CommitFileChange[];
+  stats?: { total: number; additions: number; deletions: number };
+}
+
+export interface CommitTreeEntry {
+  path: string;
+  sha: string;
+  size?: number;
+  type: 'blob' | 'tree';
 }
 
 export interface LocalChangeItem {
   path: string;
-  kind: 'content' | 'data' | 'config' | 'layout';
+  kind: 'content' | 'data' | 'config' | 'layout' | 'schema';
   status: 'added' | 'modified' | 'deleted';
   previousContent: string;
   currentContent: string;
@@ -481,3 +332,25 @@ export interface LocalChangeItem {
   patch: string;
 }
 
+export interface ParsedShortcode {
+  raw: string;
+  name: string;
+  isPaired: boolean;
+  delimiter: '<' | '%';
+  rawArgs: string;
+  args: Record<string, string>;
+  positionalArgs: string[];
+  body: string;
+  hasNestedShortcodes: boolean;
+}
+
+export type BodySegment =
+  | { kind: 'text'; value: string }
+  | { kind: 'shortcode'; raw: string; name: string };
+
+export interface DataKeyEntry {
+  key: string;
+  source: string;
+  value: any;
+  preview: string;
+}

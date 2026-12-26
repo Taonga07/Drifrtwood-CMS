@@ -3,8 +3,8 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "dev": "rm -rf dist build && tsc $(find src -name '*.ts' -o -name '*.tsx') --target ES2022 --module ESNext --moduleResolution bundler --jsx react-jsx --lib ES2022,DOM,DOM.Iterable --skipLibCheck --isolatedModules --moduleDetection force --allowJs --rootDir src --outDir build && mkdir -p dist && tailwindcss -i src/index.css -o dist/styles.css && cp index.html dist/ && touch dist/.nojekyll && webpack serve --mode development --entry ./build/main.js --output-path ./dist --static ./dist --host 0.0.0.0 --port 3000 --allowed-hosts all --history-api-fallback --no-hot --no-live-reload --no-client",
-    "build": "rm -rf dist build && tsc $(find src -name '*.ts' -o -name '*.tsx') --target ES2022 --module ESNext --moduleResolution bundler --jsx react-jsx --lib ES2022,DOM,DOM.Iterable --skipLibCheck --isolatedModules --moduleDetection force --allowJs --rootDir src --outDir build && mkdir -p dist && tailwindcss -i src/index.css -o dist/styles.css --minify && cp index.html dist/ && touch dist/.nojekyll && webpack --mode production --entry ./build/main.js --output-path ./dist",
+    "dev": "rm -rf dist build && tsc $(find src -name '*.ts' -o -name '*.tsx') --target ES2022 --module ESNext --moduleResolution bundler --jsx react-jsx --lib ES2022,DOM,DOM.Iterable --skipLibCheck --isolatedModules --moduleDetection force --allowJs --rootDir src --outDir build && mkdir -p dist && cp src/index.css dist/styles.css && cp index.html dist/ && touch dist/.nojekyll && webpack serve --mode development --entry ./build/main.js --output-path ./dist --static ./dist --host 0.0.0.0 --port 3000 --allowed-hosts all --history-api-fallback --no-hot --no-live-reload --no-client",
+    "build": "rm -rf dist build && tsc $(find src -name '*.ts' -o -name '*.tsx') --target ES2022 --module ESNext --moduleResolution bundler --jsx react-jsx --lib ES2022,DOM,DOM.Iterable --skipLibCheck --isolatedModules --moduleDetection force --allowJs --rootDir src --outDir build && mkdir -p dist && cp src/index.css dist/styles.css && cp index.html dist/ && touch dist/.nojekyll && webpack --mode production --entry ./build/main.js --output-path ./dist",
     "start": "npm run dev",
     "preview": "webpack serve --mode production --entry ./build/main.js --output-path ./dist --static ./dist --host 0.0.0.0 --port 3000 --allowed-hosts all --history-api-fallback",
     "clean": "rm -rf dist build",
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
+    "@bundled-es-modules/memfs": "^4.17.0",
     "@lexical/code": "^0.50.0",
     "@lexical/link": "^0.50.0",
     "@lexical/list": "^0.50.0",
@@ -19,7 +20,9 @@
     "@lexical/react": "^0.50.0",
     "@lexical/rich-text": "^0.50.0",
     "@lexical/selection": "^0.50.0",
+    "@octokit/rest": "^22.0.1",
     "antd": "^6.6.3",
+    "idb-keyval": "^6.3.0",
     "js-yaml": "^5.4.1",
     "lexical": "^0.50.0",
     "react": "^19.0.1",
