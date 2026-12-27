@@ -1,5 +1,5 @@
 import { createContext, useContext, useState } from 'react'
-import { Button, Dropdown, Input, InputNumber, Select, Switch } from 'antd'
+import { Button, Dropdown, Input, InputNumber, Select, Switch, Collapse, Menu, Segmented, Steps, Tabs } from 'antd'
 import {
   $createParagraphNode,
   $getNodeByKey,
@@ -134,6 +134,35 @@ function validatePattern(field: FieldSchema, val: any): string | null {
   return null
 }
 
+const wrap = (kid: any, i: number, children: React.ReactNode) =>
+  children && {
+    key: typeof kid === 'string' ? `text-${i}` : kid.id,
+    label: typeof kid === 'string' ? 'Text' : params(kid).title || kid.name,
+    children,
+  }
+
+function Children({ layout = 'list', items }: { layout?: string; items: any[] }) {
+  const [active, setActive] = useState<string>()
+  const current = items.find((i) => i.key === active) || items[0]
+  if (layout === 'tabs') return <Tabs items={items} />
+  if (layout === 'collapse') return <Collapse items={items} />
+  if (layout === 'list' || !current) return <>{items.map((i) => <div key={i.key}>{i.children}</div>)}</>
+  const options = items.map((i) => ({ key: i.key, value: i.key, label: i.label }))
+  return (
+    <>
+      {layout === 'steps' && (
+        <Steps size="small" current={items.indexOf(current)} items={items.map((i) => ({ title: i.label }))}
+          onChange={(n) => setActive(items[n].key)} />
+      )}
+      {layout === 'menu' && (
+        <Menu mode="horizontal" items={options} selectedKeys={[current.key]} onClick={(e) => setActive(e.key)} />
+      )}
+      {layout === 'segmented' && <Segmented options={options} value={current.key} onChange={setActive} />}
+      <div key={current.key}>{current.children}</div>
+    </>
+  )
+}
+
 function InlineShortcodeForm({
   node,
   schemas,
@@ -245,7 +274,7 @@ function InlineShortcodeForm({
           {node.close && (
             <div className="sc-kids">
               <div className="nested-label">Inner content</div>
-              {node.kids.map((kid, i) =>
+              <Children layout={schemas[node.name]?.display} items={node.kids.map((kid, i) => wrap(kid, i,
                 typeof kid === 'string' ? (
                   kid.trim() === '' && node.kids.length > 1 ? null : (
                     <div className="sc-kid-row" key={i}>
@@ -294,7 +323,7 @@ function InlineShortcodeForm({
                     }}
                   />
                 ),
-              )}
+              )).filter(Boolean)} />
               {!readOnly && (
                 <Dropdown
                   trigger={['click']}

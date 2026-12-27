@@ -1,3 +1,4 @@
+import { isLayout } from './schema'
 // GitHub access, local drafts with base SHA tracking, and CMS config defaults
 import yaml from 'js-yaml'
 import * as toml from 'smol-toml'
@@ -124,7 +125,10 @@ export async function load(site: string, branch?: string, at?: string): Promise<
       schema = JSON.parse(await blob(site, fileSha))
     } catch {}
   }
-  return { site, branch, at, branches, commits, files, sizes, schema: withDefaults(schema) }
+  const layouts = Object.fromEntries(
+    await Promise.all(Object.keys(files).filter(isLayout).map(async (p) => [p, await blob(site, files[p])])),
+  )
+  return { site, branch, at, branches, commits, files, sizes, layouts, schema: withDefaults(schema) }
 }
 
 export async function commit(

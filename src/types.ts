@@ -20,12 +20,14 @@ export interface CollectionSchema {
   label: string
   pathPrefix: string
   visible?: boolean
+  group?: string
   description?: string
   fields?: FieldSchema[]
 }
 
 export interface ShortcodeSchema {
   selfClosing?: boolean
+  display?: 'list' | 'tabs' | 'collapse' | 'steps' | 'menu' | 'segmented'
   description?: string
   params?: FieldSchema[]
 }
@@ -79,6 +81,7 @@ export interface RepoState {
   at?: string
   branches: GitHubBranch[]
   commits: GitHubCommit[]
+  layouts: Record<string, string>
   files: Record<string, string>
   sizes: Record<string, number>
   schema: CmsConfig

@@ -302,7 +302,7 @@ export default function SchemaEditor({
 
   const collections = (
     <Form.List name="collections">
-      {(rows, { add, remove }) => (
+      {(rows, { add, remove, move }) => (
         <div style={{ display: 'grid', gap: 10 }}>
           <Collapse
             defaultActiveKey={rows.slice(0, 1).map((r) => String(r.key))}
@@ -317,6 +317,9 @@ export default function SchemaEditor({
                   </div>
                 ),
                 extra: (
+                  <>
+                  <button type="button" className="remove-link" disabled={!idx}
+                    onClick={(e) => { e.stopPropagation(); move(idx, idx - 1) }}>Move up</button>
                   <button
                     type="button"
                     className="remove-link"
@@ -327,17 +330,19 @@ export default function SchemaEditor({
                   >
                     Remove
                   </button>
+                  </>
                 ),
                 children: (
                   <>
                     <div className="row-grid">
-                      <Form.Item name={[row.name, 'id']} label="ID"><Input placeholder="posts" /></Form.Item>
+                      <Form.Item name={[row.name, 'id']} label="ID"><Select allowClear options={(form.getFieldValue('collections') || []).map((c) => ({ value: c?.id, label: c?.label }))} /></Form.Item>
                       <Form.Item name={[row.name, 'label']} label="Label"><Input placeholder="Posts" /></Form.Item>
                       <Form.Item name={[row.name, 'pathPrefix']} label="Folder path"><Input className="mono" placeholder="content/posts" /></Form.Item>
                       <Form.Item name={[row.name, 'visible']} label="In sidebar" valuePropName="checked">
                         <Switch />
                       </Form.Item>
                     </div>
+                    <Form.Item name={[row.name, 'group']} label="Sidebar group"><Input /></Form.Item>
                     <FieldRows name={[row.name, 'fields']} label="Frontmatter fields" />
                   </>
                 ),
@@ -389,6 +394,9 @@ export default function SchemaEditor({
                         <Switch />
                       </Form.Item>
                     </div>
+                    <Form.Item name={[row.name, 'display']} label="Show children as">
+                      <Select allowClear placeholder="list" options={['list', 'tabs', 'collapse', 'steps', 'menu', 'segmented'].map((value) => ({ value }))} />
+                    </Form.Item>
                     <FieldRows name={[row.name, 'params']} label="Parameters" />
                   </>
                 ),
@@ -416,7 +424,7 @@ export default function SchemaEditor({
               <div className="row-grid">
                 <Form.Item name={[row.name, 'title']} label="Title"><Input /></Form.Item>
                 <Form.Item name={[row.name, 'collectionId']} label="Collection ID (blank = pending changes)">
-                  <Input placeholder="posts" />
+                  <Select allowClear options={(form.getFieldValue('collections') || []).map((c) => ({ value: c?.id, label: c?.label }))} />
                 </Form.Item>
               </div>
             </div>
