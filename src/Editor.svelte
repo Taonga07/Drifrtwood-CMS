@@ -1,8 +1,10 @@
 <script lang="ts">
   import DataTree from './DataTree.svelte'
   import Field from './Field.svelte'
+  import Icon from './Icon.svelte'
   import ShortcodeNodeView from './ShortcodeNode.svelte'
   import {
+    clone,
     detectDataFormat,
     joinFrontmatter,
     liveUrlForPage,
@@ -16,6 +18,7 @@
     allPaths,
     app,
     getEffectiveSchema,
+    getEffectiveSiteUrl,
     go,
     notify,
     readText,
@@ -78,9 +81,11 @@
   let insertQuery = $state('')
   let fmtBar = $state<{ x: number; y: number; blockIdx: number; start: number; end: number } | null>(null)
 
+  const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
   let dataFiles = $derived(
     allPaths().flatMap((p) => {
-      const m = p.match(new RegExp(`^${schema.dataPath}/(.+)\\.(ya?ml|toml|json)$`))
+      const m = p.match(new RegExp(`^${escRe(schema.dataPath)}/(.+)\\.(ya?ml|toml|json)$`))
       return m ? [{ name: m[1], path: p }] : []
     }),
   )
@@ -98,7 +103,7 @@
       .sort((a, b) => b.pathPrefix.length - a.pathPrefix.length)[0],
   )
   let extraFields = $derived((matchedCol?.fields || []).filter((f) => f.key !== 'title'))
-  let liveUrl = $derived(liveUrlForPage(app.repo?.site.url, schema.contentPath, path))
+  let liveUrl = $derived(liveUrlForPage(getEffectiveSiteUrl(app.repo?.site), schema.contentPath, path))
   let status = $derived(isMd ? pageStatus(meta) : null)
 
   function parseMarkdownToBlocks(md: string): EditorBlock[] {
@@ -131,13 +136,16 @@
         const isSelf = /\/\s*[%>]\}\}$/.test(line.trim())
         const buf = [line]
         i++
-        if (openName && !isSelf && !new RegExp(`\\{\\{[<%]\\s*/\\s*${openName}\\s*[%>]\\}\\}`).test(line)) {
-          let depth = 1
-          while (i < lines.length && depth > 0) {
-            const cur = lines[i++]
-            buf.push(cur)
-            if (new RegExp(`\\{\\{[<%]\\s*${openName}\\b`).test(cur) && !/\/\s*[%>]\}\}$/.test(cur)) depth++
-            if (new RegExp(`\\{\\{[<%]\\s*/\\s*${openName}\\b`).test(cur)) depth--
+        if (openName && !isSelf) {
+          const safeName = escRe(openName)
+          if (!new RegExp(`\\{\\{[<%]\\s*/\\s*${safeName}\\s*[%>]\\}\\}`).test(line)) {
+            let depth = 1
+            while (i < lines.length && depth > 0) {
+              const cur = lines[i++]
+              buf.push(cur)
+              if (new RegExp(`\\{\\{[<%]\\s*${safeName}\\b`).test(cur) && !/\/\s*[%>]\}\}$/.test(cur)) depth++
+              if (new RegExp(`\\{\\{[<%]\\s*/\\s*${safeName}\\b`).test(cur)) depth--
+            }
           }
         }
         const src = buf.join('\n')
@@ -270,7 +278,7 @@
   }
 
   function pushUndo() {
-    undoStack = [...undoStack.slice(-40), structuredClone(blocks)]
+    undoStack = [...undoStack.slice(-40), clone(blocks)]
     redoStack = []
   }
 
@@ -280,7 +288,7 @@
 
   function undo() {
     if (!undoStack.length) return
-    redoStack = [...redoStack, structuredClone(blocks)]
+    redoStack = [...redoStack, clone(blocks)]
     blocks = undoStack[undoStack.length - 1]
     undoStack = undoStack.slice(0, -1)
     syncScAst(blocks)
@@ -289,7 +297,7 @@
 
   function redo() {
     if (!redoStack.length) return
-    undoStack = [...undoStack, structuredClone(blocks)]
+    undoStack = [...undoStack, clone(blocks)]
     blocks = redoStack[redoStack.length - 1]
     redoStack = redoStack.slice(0, -1)
     syncScAst(blocks)
@@ -333,7 +341,7 @@
 
   function duplicateBlock(i: number) {
     pushUndo()
-    const copy = { ...structuredClone(blocks[i]), id: uid() }
+    const copy = { ...clone(blocks[i]), id: uid() }
     blocks = [...blocks.slice(0, i + 1), copy, ...blocks.slice(i + 1)]
     syncScAst(blocks)
     commitBlocks()
@@ -428,7 +436,9 @@
     try {
       await navigator.clipboard.writeText(joinFrontmatter(meta, '', fmFormat).trim())
       notify('Copied frontmatter', 'ok')
-    } catch {}
+    } catch {
+      notify('Clipboard unavailable in this browser frame.', 'warn')
+    }
   }
 
   let wordCount = $derived.by(() => {
@@ -462,11 +472,20 @@
 />
 
 <div class={mode === 'gui' && isMd ? 'container-narrow' : 'container'}>
-  <!-- Top Editor Bar -->
-  <div class="spread" style="margin-bottom: 12px">
-    <div class="row">
-      <button type="button" class="btn btn-ghost btn-sm" onclick={() => history.back()}>← Back</button>
-      <span class="mono small muted">{path}</span>
+  <div class="editor-topbar">
+    <div class="row" style="min-width: 0; flex: 1; flex-wrap: nowrap">
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm"
+        onclick={() => {
+          if (history.length > 1 && document.referrer.startsWith(location.origin)) history.back()
+          else go('pages')
+        }}
+      >
+        <Icon name="back" size={14} />
+        <span>Back</span>
+      </button>
+      <span class="mono small muted editor-path" title={path}>{path}</span>
       {#if status === 'draft'}
         <span class="tag tag-warn">Draft</span>
       {:else if status === 'scheduled'}
@@ -481,13 +500,22 @@
 
     <div class="row">
       {#if liveUrl}
-        <a class="btn btn-ghost btn-sm" href={liveUrl} target="_blank" rel="noopener">Open live</a>
+        <a class="btn btn-ghost btn-sm" href={liveUrl} target="_blank" rel="noopener">
+          <Icon name="external" size={13} />
+          <span>Open live</span>
+        </a>
       {/if}
       {#if isMd && mode === 'gui'}
-        <button type="button" class="btn btn-ghost btn-sm" onclick={copyFrontmatter}>Copy FM</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick={copyFrontmatter}>
+          <Icon name="copy" size={13} />
+          <span>Copy FM</span>
+        </button>
       {/if}
       {#if dirty && !readOnly}
-        <button type="button" class="btn btn-primary btn-sm" onclick={saveNow}>Save draft</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick={saveNow}>
+          <Icon name="save" size={13} />
+          <span>Save draft</span>
+        </button>
       {/if}
       {#if hasGui}
         <div class="segmented">
@@ -606,21 +634,32 @@
               <div class="block-handle">
                 <button
                   type="button"
-                  class="btn btn-ghost btn-sm"
-                  style="padding: 1px 4px"
+                  class="btn btn-ghost btn-sm btn-icon"
                   title="Insert block below"
+                  aria-label="Insert block below"
                   onclick={() => { insertAt = insertAt === i ? null : i; insertQuery = '' }}
                 >
-                  +
+                  <Icon name="plus" size={12} />
                 </button>
                 <button
                   type="button"
-                  class="btn btn-ghost btn-sm"
-                  style="padding: 1px 4px; cursor: grab"
+                  class="btn btn-ghost btn-sm btn-icon"
                   title="Move up"
+                  aria-label="Move block up"
+                  disabled={i === 0}
                   onclick={() => moveBlock(i, -1)}
                 >
-                  ⋮⋮
+                  <Icon name="arrow-up" size={12} />
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm btn-icon"
+                  title="Move down"
+                  aria-label="Move block down"
+                  disabled={i === blocks.length - 1}
+                  onclick={() => moveBlock(i, 1)}
+                >
+                  <Icon name="arrow-down" size={12} />
                 </button>
               </div>
             {/if}
@@ -698,8 +737,12 @@
 
             {#if !readOnly && blk.type !== 'shortcode'}
               <div class="block-handle">
-                <button type="button" class="btn btn-ghost btn-sm" style="padding: 1px 4px" title="Duplicate" onclick={() => duplicateBlock(i)}>⧉</button>
-                <button type="button" class="btn btn-ghost btn-sm" style="padding: 1px 4px; color: var(--danger)" title="Delete" onclick={() => deleteBlock(i)}>×</button>
+                <button type="button" class="btn btn-ghost btn-sm btn-icon" title="Duplicate block" aria-label="Duplicate block" onclick={() => duplicateBlock(i)}>
+                  <Icon name="copy" size={12} />
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm btn-icon" style="color: var(--danger)" title="Delete block" aria-label="Delete block" onclick={() => deleteBlock(i)}>
+                  <Icon name="trash" size={12} />
+                </button>
               </div>
             {/if}
           </div>
@@ -739,7 +782,8 @@
           style="margin-top: 10px"
           onclick={() => insertBlock(blocks.length - 1, 'text')}
         >
-          + Add block
+          <Icon name="plus" size={13} />
+          <span>Add block</span>
         </button>
       {/if}
     </div>
@@ -747,8 +791,14 @@
     <!-- Bottom Bar -->
     <div class="editor-footer">
       <div class="row" style="gap: 4px">
-        <button type="button" class="btn btn-ghost btn-sm" disabled={!undoStack.length} onclick={undo}>Undo</button>
-        <button type="button" class="btn btn-ghost btn-sm" disabled={!redoStack.length} onclick={redo}>Redo</button>
+        <button type="button" class="btn btn-ghost btn-sm" disabled={!undoStack.length} onclick={undo}>
+          <Icon name="undo" size={13} />
+          <span>Undo</span>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm" disabled={!redoStack.length} onclick={redo}>
+          <Icon name="redo" size={13} />
+          <span>Redo</span>
+        </button>
       </div>
       <div class="row mono small">
         <span>{wordCount} words</span>
@@ -761,9 +811,9 @@
 
 {#if fmtBar}
   <div class="fmt-bar" style="left: {fmtBar.x}px; top: {fmtBar.y}px">
-    <button type="button" class="btn btn-ghost btn-sm" onclick={() => wrapSelection('**')}><strong>B</strong></button>
-    <button type="button" class="btn btn-ghost btn-sm" onclick={() => wrapSelection('*')}><em>I</em></button>
-    <button type="button" class="btn btn-ghost btn-sm mono" onclick={() => wrapSelection('`')}>{'<>'}</button>
-    <button type="button" class="btn btn-ghost btn-sm" onclick={() => wrapSelection('[', '](https://)')}>Link</button>
+    <button type="button" class="btn btn-ghost btn-sm" title="Bold" onmousedown={(e) => e.preventDefault()} onclick={() => wrapSelection('**')}><strong>B</strong></button>
+    <button type="button" class="btn btn-ghost btn-sm" title="Italic" onmousedown={(e) => e.preventDefault()} onclick={() => wrapSelection('*')}><em>I</em></button>
+    <button type="button" class="btn btn-ghost btn-sm mono" title="Inline code" onmousedown={(e) => e.preventDefault()} onclick={() => wrapSelection('`')}>{'<>'}</button>
+    <button type="button" class="btn btn-ghost btn-sm" title="Insert link" onmousedown={(e) => e.preventDefault()} onclick={() => wrapSelection('[', '](https://)')}>Link</button>
   </div>
 {/if}

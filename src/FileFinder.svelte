@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { evaluateFilters, globMatch, liveUrlForPage, pageStatus } from './frontmatter'
+  import Icon from './Icon.svelte'
+  import { clone, evaluateFilters, globMatch, liveUrlForPage, pageStatus } from './frontmatter'
   import {
     allPaths,
     app,
@@ -8,8 +9,10 @@
     deletePaths,
     duplicateFile,
     getEffectiveSchema,
+    getEffectiveSiteUrl,
     go,
     loadFrontmatterMeta,
+    notify,
     renameOrMove,
     saveFilterAsCollection,
     starterForNewFile,
@@ -36,7 +39,7 @@
   let collapsedFolders = $state<Record<string, boolean>>({})
 
   // Action modals
-  let modal = $state<null | { type: 'newfile' | 'newfolder' | 'rename' | 'move' | 'savecol'; target?: string }>(null)
+  let modal = $state<null | { type: 'newfile' | 'newfolder' | 'rename' | 'move' | 'savecol' | 'delete'; target?: string; count?: number }>(null)
   let inputName = $state('')
   let inputDest = $state('')
   let createWithIndex = $state(true)
@@ -44,7 +47,7 @@
   $effect(() => {
     // Load collection filter rules when switching collections
     if (collection?.filters?.length) {
-      rules = structuredClone(collection.filters)
+      rules = clone(collection.filters)
       logic = collection.filterLogic || 'AND'
     } else {
       rules = []
@@ -135,15 +138,22 @@
     if (!modal) return
     const type = modal.type
     const target = modal.target || ''
+    if (type === 'delete' && target) {
+      modal = null
+      deletePaths([target])
+      return
+    }
+    if (type !== 'move' && !inputName.trim()) {
+      notify('Enter a name first.', 'warn')
+      return
+    }
     modal = null
     if (type === 'newfile') {
       const folder = inputDest || collection?.newFilePath || collection?.pathPrefix || schema.contentPath
-      if (!inputName.trim()) return
       const { path, content } = starterForNewFile(folder, inputName.trim(), collection?.fields || [])
       createFile(path, content)
       go(`edit/${encodeURIComponent(path)}`)
     } else if (type === 'newfolder') {
-      if (!inputName.trim()) return
       createFolder(inputName.trim(), createWithIndex)
     } else if (type === 'rename' && target) {
       const dir = target.includes('/') ? target.slice(0, target.lastIndexOf('/')) : ''
@@ -154,13 +164,14 @@
       const next = inputDest ? `${inputDest.replace(/\/+$/, '')}/${base}` : base
       await renameOrMove(target, next)
     } else if (type === 'savecol') {
-      if (!inputName.trim()) return
       await saveFilterAsCollection(inputName.trim(), rules, logic)
     }
   }
 </script>
 
-<div class="container stack" style="gap: 14px">
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && modal) modal = null }} />
+
+<div class="container stack" style="gap: 10px">
   <div class="page-head" style="margin-bottom: 0">
     <div>
       <h1>{title}</h1>
@@ -177,7 +188,8 @@
             modal = { type: 'newfolder' }
           }}
         >
-          New folder
+          <Icon name="folder-plus" size={14} />
+          <span>New folder</span>
         </button>
         <button
           type="button"
@@ -188,14 +200,15 @@
             modal = { type: 'newfile' }
           }}
         >
-          New {collection ? 'page' : 'file'}
+          <Icon name="file-plus" size={14} />
+          <span>New {collection ? 'page' : 'file'}</span>
         </button>
       </div>
     {/if}
   </div>
 
   <!-- Search + Filter Bar -->
-  <div class="card" style="padding: 12px">
+  <div class="card" style="padding: 9px 10px">
     <div class="row" style="justify-content: space-between">
       <div class="row" style="flex: 1; min-width: 220px; flex-wrap: nowrap">
         <input class="input input-sm" placeholder="Filter by path or title..." bind:value={quickQuery} />
@@ -210,9 +223,13 @@
           <option value="date">Sort: Date</option>
         </select>
         <button type="button" class="btn btn-sm" onclick={() => (showFilters = !showFilters)}>
-          Filters{rules.length ? ` (${rules.length})` : ''}
+          <Icon name="filter" size={13} />
+          <span>Filters{rules.length ? ` (${rules.length})` : ''}</span>
         </button>
-        <button type="button" class="btn btn-sm" onclick={addRule}>+ Rule</button>
+        <button type="button" class="btn btn-sm" onclick={addRule}>
+          <Icon name="plus" size={13} />
+          <span>Rule</span>
+        </button>
       </div>
     </div>
 
@@ -266,7 +283,9 @@
             {#if rule.op !== 'exists'}
               <input class="input input-sm" style="flex: 1; min-width: 120px" placeholder="Value..." bind:value={rule.value} />
             {/if}
-            <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => removeRule(rule.id)}>×</button>
+            <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="Remove rule" style="color: var(--danger)" onclick={() => removeRule(rule.id)}>
+              <Icon name="x" size={13} />
+            </button>
           </div>
         {/each}
       </div>
@@ -305,12 +324,11 @@
                   style="color: var(--danger)"
                   onclick={(e) => {
                     e.stopPropagation()
-                    if (confirm(`Delete folder ${folder}/ and its ${items.length} file(s)?`)) {
-                      deletePaths([folder])
-                    }
+                    modal = { type: 'delete', target: folder, count: items.length }
                   }}
                 >
-                  Delete
+                  <Icon name="trash" size={13} />
+                  <span>Delete</span>
                 </button>
               {/if}
             </span>
@@ -323,7 +341,7 @@
                 {@const meta = app.metaCache[path] || {}}
                 {@const isMd = path.endsWith('.md')}
                 {@const status = isMd ? pageStatus(meta) : null}
-                {@const liveUrl = liveUrlForPage(app.repo?.site.url, schema.contentPath, path)}
+                {@const liveUrl = liveUrlForPage(getEffectiveSiteUrl(app.repo?.site), schema.contentPath, path)}
                 {@const draft = app.bucket.drafts[path]}
                 <div class="file-row">
                   <div style="min-width: 0; flex: 1">
@@ -347,16 +365,24 @@
                     </div>
                     <div class="mono muted small">{path}</div>
                   </div>
-                  <div class="row" style="gap: 2px; flex-shrink: 0">
+                  <div class="row" style="gap: 2px; flex-shrink: 0; flex-wrap: nowrap">
                     {#if liveUrl}
-                      <a class="btn btn-ghost btn-sm" href={liveUrl} target="_blank" rel="noopener">Live</a>
+                      <a class="btn btn-ghost btn-sm btn-icon" title="Open live page" aria-label={`Open live ${name}`} href={liveUrl} target="_blank" rel="noopener">
+                        <Icon name="external" size={13} />
+                      </a>
                     {/if}
-                    <button type="button" class="btn btn-ghost btn-sm" onclick={() => go(`edit/${encodeURIComponent(path)}`)}>Edit</button>
-                    <button type="button" class="btn btn-ghost btn-sm" onclick={() => go(`raw/${encodeURIComponent(path)}`)}>Raw</button>
+                    <button type="button" class="btn btn-ghost btn-sm" title="Edit" onclick={() => go(`edit/${encodeURIComponent(path)}`)}>
+                      <Icon name="edit" size={13} />
+                      <span>Edit</span>
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-icon" title="Edit raw" aria-label={`Raw ${name}`} onclick={() => go(`raw/${encodeURIComponent(path)}`)}>
+                      <Icon name="code" size={13} />
+                    </button>
                     {#if !app.repo?.at}
                       <button
                         type="button"
                         class="btn btn-ghost btn-sm"
+                        title="Rename"
                         onclick={() => {
                           inputName = name
                           modal = { type: 'rename', target: path }
@@ -366,24 +392,30 @@
                       </button>
                       <button
                         type="button"
-                        class="btn btn-ghost btn-sm"
+                        class="btn btn-ghost btn-sm btn-icon"
+                        title="Move"
+                        aria-label={`Move ${name}`}
                         onclick={() => {
                           inputDest = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
                           modal = { type: 'move', target: path }
                         }}
                       >
-                        Move
+                        <Icon name="move" size={13} />
                       </button>
-                      <button type="button" class="btn btn-ghost btn-sm" onclick={() => duplicateFile(path)}>Dup</button>
+                      <button type="button" class="btn btn-ghost btn-sm btn-icon" title="Duplicate" aria-label={`Duplicate ${name}`} onclick={() => duplicateFile(path)}>
+                        <Icon name="copy" size={13} />
+                      </button>
                       <button
                         type="button"
-                        class="btn btn-ghost btn-sm"
+                        class="btn btn-ghost btn-sm btn-icon"
                         style="color: var(--danger)"
+                        title="Delete"
+                        aria-label={`Delete ${name}`}
                         onclick={() => {
-                          if (confirm(`Delete ${path}?`)) deletePaths([path])
+                          modal = { type: 'delete', target: path }
                         }}
                       >
-                        Del
+                        <Icon name="trash" size={13} />
                       </button>
                     {/if}
                   </div>
@@ -400,12 +432,13 @@
 {#if modal}
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
   <div class="backdrop" onclick={() => (modal = null)}>
-    <div class="modal" style="max-width: 440px" onclick={(e) => e.stopPropagation()}>
+    <div class="modal" role="dialog" aria-modal="true" tabindex="-1" style="max-width: 440px" onclick={(e) => e.stopPropagation()}>
       <h2 style="margin-bottom: 12px">
         {#if modal.type === 'newfile'}New file
         {:else if modal.type === 'newfolder'}New folder
         {:else if modal.type === 'rename'}Rename
         {:else if modal.type === 'move'}Move file
+        {:else if modal.type === 'delete'}Confirm delete
         {:else}Save filter as collection{/if}
       </h2>
 
@@ -438,6 +471,10 @@
             <label class="field-label" for="mv-dir">Destination folder</label>
             <input id="mv-dir" class="input mono" bind:value={inputDest} list="dw-folders" placeholder="content/posts" />
           </div>
+        {:else if modal.type === 'delete'}
+          <p class="muted small" style="margin: 0">
+            Stage deletion of <strong class="mono">{modal.target}</strong>{modal.count ? ` and its ${modal.count} file(s)` : ''}?
+          </p>
         {:else if modal.type === 'savecol'}
           <div>
             <label class="field-label" for="sc-name">Collection label</label>
@@ -453,7 +490,9 @@
 
         <div class="row" style="justify-content: flex-end; margin-top: 6px">
           <button type="button" class="btn" onclick={() => (modal = null)}>Cancel</button>
-          <button type="submit" class="btn btn-primary">Confirm</button>
+          <button type="submit" class={['btn', modal.type === 'delete' ? 'btn-danger' : 'btn-primary']}>
+            {modal.type === 'delete' ? 'Delete' : 'Confirm'}
+          </button>
         </div>
       </form>
     </div>

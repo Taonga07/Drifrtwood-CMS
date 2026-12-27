@@ -7,14 +7,16 @@
 // Hugo strips comments so the built site is unaffected.
 // Never create a layout file solely to hold a schema.
 import yaml from 'js-yaml'
-import { SCHEMA_PATH } from './frontmatter'
+import { SCHEMA_PATH, clone } from './frontmatter'
 import type { CmsConfig } from './types'
 
 const HEADER = /^\{\{-?\s*\/\*\s*---\r?\n([\s\S]*?)\r?\n---\s*\*\/\s*-?\}\}\r?\n?/
 const SHORTCODE = /^layouts\/_?shortcodes\/(.+)\.html$/
 const SECTION = /^layouts\/([^_/][^/]*)\/(single|list)\.html$/
+const TEMPLATE = /^layouts\/(?!_?shortcodes\/).+\.html$/
 
-export const isLayout = (path: string) => SHORTCODE.test(path) || SECTION.test(path)
+export const isLayout = (path: string) => SHORTCODE.test(path) || TEMPLATE.test(path)
+export const isTemplateLayout = (path: string) => TEMPLATE.test(path)
 
 function readHeader(text: string): Record<string, any> | null {
   try {
@@ -34,7 +36,8 @@ function writeHeader(text: string, data: object): string {
 }
 
 export function applyLayouts(schema: CmsConfig, texts: Record<string, string>): CmsConfig {
-  const next = structuredClone(schema)
+  const next = clone(schema)
+  if (!next.templateSchemas) next.templateSchemas = {}
   for (const [path, text] of Object.entries(texts)) {
     if (!isLayout(path)) continue
     const data = readHeader(text)
@@ -44,8 +47,9 @@ export function applyLayouts(schema: CmsConfig, texts: Record<string, string>): 
       next.shortcodeSchemas[scName] = { ...next.shortcodeSchemas[scName], ...data }
     } else {
       const colId = path.match(SECTION)?.[1]
-      const col = next.collections.find((c) => c.id === colId)
+      const col = colId ? next.collections.find((c) => c.id === colId) : undefined
       if (col) Object.assign(col, data)
+      next.templateSchemas[path] = { ...next.templateSchemas[path], ...data }
     }
   }
   return next
@@ -56,7 +60,7 @@ export async function layoutChanges(
   files: Record<string, string>,
   read: (path: string) => Promise<string>,
 ): Promise<Record<string, string>> {
-  const json = structuredClone(schema)
+  const json = clone(schema)
   const changes: Record<string, string> = {}
   const paths = Object.keys(files)
   const put = async (path: string, data: object) => {
@@ -70,13 +74,20 @@ export async function layoutChanges(
     await put(path, data)
     delete json.shortcodeSchemas[name]
   }
+  for (const [path, data] of Object.entries(json.templateSchemas || {})) {
+    if (!(path in files) || !TEMPLATE.test(path)) continue
+    await put(path, data)
+    delete json.templateSchemas![path]
+  }
   for (const col of json.collections) {
     const found = paths
       .filter((p) => p.match(SECTION)?.[1] === col.id)
       .sort()
       .reverse()
     if (!found.length || !col.fields?.length) continue
-    await put(found[0], { fields: col.fields })
+    if (changes[found[0]] === undefined) {
+      await put(found[0], { fields: col.fields })
+    }
     delete col.fields
   }
   changes[SCHEMA_PATH] = JSON.stringify(json, null, 2) + '\n'

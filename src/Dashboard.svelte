@@ -1,10 +1,12 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import Widget from './Widget.svelte'
   import { diffLines } from './frontmatter'
   import {
     allPaths,
     app,
     commitStaged,
+    getAdapter,
     getConflicts,
     getEffectiveSchema,
     go,
@@ -44,7 +46,6 @@
     let before = ''
     if (app.repo?.files[path]) {
       try {
-        const { getAdapter } = await import('./store.svelte')
         before = (await getAdapter()?.readFile(path, app.repo.files[path])) || ''
       } catch {}
     }
@@ -61,7 +62,9 @@
   }
 </script>
 
-<div class="container stack" style="gap: 18px">
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && diffPath) diffPath = null }} />
+
+<div class="container stack" style="gap: 12px">
   <div class="page-head" style="margin-bottom: 0">
     <div>
       <h1>{schema.siteName || app.repo?.site.repo || 'Dashboard'}</h1>
@@ -73,11 +76,18 @@
         {/if}
       </p>
     </div>
-    {#if app.repo?.site.mode === 'local' && !app.repo.hasGit && !app.repo.readonly}
-      <button type="button" class="btn btn-primary" onclick={() => initializeLocalGit(true)}>
-        Initialize Git repo
+    <div class="row">
+      <button type="button" class="btn" onclick={() => go('sites')}>
+        <Icon name="sites" size={14} />
+        <span>All sites</span>
       </button>
-    {/if}
+      {#if app.repo?.site.mode === 'local' && !app.repo.hasGit && !app.repo.readonly}
+        <button type="button" class="btn btn-primary" onclick={() => initializeLocalGit(true)}>
+          <Icon name="branch" size={14} />
+          <span>Initialize Git repo</span>
+        </button>
+      {/if}
+    </div>
   </div>
 
   {#if visibleWidgets.length}
@@ -86,14 +96,18 @@
         <Widget
           label={w.title}
           value={countForCollection(w.collectionId)}
-          hint={w.collectionId ? 'Browse files' : 'Pending changes'}
-          onclick={() => (w.collectionId ? go(`col/${w.collectionId}`) : null)}
+          icon={w.collectionId ? 'folder' : 'diff'}
+          hint={w.collectionId ? 'Browse files' : 'View pending changes'}
+          onclick={() => {
+            if (w.collectionId) go(`col/${encodeURIComponent(w.collectionId)}`)
+            else document.getElementById('pending-changes')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }}
         />
       {/each}
     </div>
   {/if}
 
-  <div class="card">
+  <div id="pending-changes" class="card pending-panel">
     <div class="spread" style="margin-bottom: 12px">
       <div class="row">
         <h2>Pending changes</h2>
@@ -112,15 +126,18 @@
             class="btn btn-sm"
             onclick={() => setStaged(app.bucket.staged.length === draftKeys.length ? [] : [...draftKeys])}
           >
-            {app.bucket.staged.length === draftKeys.length ? 'Unstage all' : 'Stage all'}
+            <Icon name="check" size={13} />
+            <span>{app.bucket.staged.length === draftKeys.length ? 'Unstage all' : 'Stage all'}</span>
           </button>
           {#if app.bucket.staged.length}
             <button type="button" class="btn btn-sm btn-danger" onclick={() => revertPaths([...app.bucket.staged])}>
-              Revert staged
+              <Icon name="revert" size={13} />
+              <span>Revert staged</span>
             </button>
           {/if}
           <button type="button" class="btn btn-sm btn-danger" onclick={() => revertPaths([...draftKeys])}>
-            Revert all
+            <Icon name="revert" size={13} />
+            <span>Revert all</span>
           </button>
         </div>
       {/if}
@@ -173,12 +190,18 @@
                   </span>
                 </td>
                 <td style="text-align: right; white-space: nowrap">
-                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => openDiff(p)}>Diff</button>
+                  <button type="button" class="btn btn-ghost btn-sm" title="View diff" onclick={() => openDiff(p)}>
+                    <Icon name="diff" size={13} />
+                    <span>Diff</span>
+                  </button>
                   {#if entry.kind !== 'delete' && !entry.base64}
-                    <button type="button" class="btn btn-ghost btn-sm" onclick={() => go(`raw/${encodeURIComponent(p)}`)}>Raw</button>
+                    <button type="button" class="btn btn-ghost btn-sm" title="Edit raw" onclick={() => go(`raw/${encodeURIComponent(p)}`)}>
+                      <Icon name="code" size={13} />
+                      <span>Raw</span>
+                    </button>
                   {/if}
-                  <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => revertPaths([p])}>
-                    Revert
+                  <button type="button" class="btn btn-ghost btn-sm btn-icon" title="Revert change" aria-label={`Revert ${p}`} style="color: var(--danger)" onclick={() => revertPaths([p])}>
+                    <Icon name="revert" size={13} />
                   </button>
                 </td>
               </tr>
@@ -187,9 +210,9 @@
         </table>
       </div>
 
-      <div class="row" style="margin-top: 14px; flex-wrap: nowrap">
+      <div class="row" style="margin-top: 10px; flex-wrap: nowrap">
         <input
-          class="input"
+          class="input input-sm"
           placeholder="Commit message..."
           bind:value={message}
           onkeydown={(e) => {
@@ -198,14 +221,15 @@
         />
         <button
           type="button"
-          class="btn btn-primary"
+          class="btn btn-primary btn-sm"
           disabled={!app.bucket.staged.length || committing}
           onclick={handleCommit}
         >
+          <Icon name={app.repo?.site.mode === 'local' && app.repo.readonly ? 'upload' : 'commit'} size={13} />
           {#if committing}
             Saving...
           {:else if app.repo?.site.mode === 'local'}
-            {app.repo.readonly ? `Download (${app.bucket.staged.length})` : app.repo.hasGit ? `Commit locally (${app.bucket.staged.length})` : `Write to folder (${app.bucket.staged.length})`}
+            {app.repo.readonly ? `Download (${app.bucket.staged.length})` : app.repo.hasGit ? `Commit (${app.bucket.staged.length})` : `Save (${app.bucket.staged.length})`}
           {:else}
             Commit ({app.bucket.staged.length})
           {/if}
@@ -218,10 +242,13 @@
 {#if diffPath}
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
   <div class="backdrop" onclick={() => (diffPath = null)}>
-    <div class="modal modal-lg" onclick={(e) => e.stopPropagation()}>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => e.stopPropagation()}>
       <div class="spread" style="margin-bottom: 12px">
         <strong class="mono">{diffPath}</strong>
-        <button type="button" class="btn btn-sm" onclick={() => (diffPath = null)}>Close</button>
+        <button type="button" class="btn btn-sm" onclick={() => (diffPath = null)}>
+          <Icon name="x" size={13} />
+          <span>Close</span>
+        </button>
       </div>
       <div class="diff-box" style="max-height: 60vh; overflow-y: auto">
         {#each diffRows as row, i (i)}

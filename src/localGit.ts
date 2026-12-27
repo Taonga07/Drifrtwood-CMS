@@ -233,8 +233,16 @@ function b64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   return out
 }
 
+function isTopFrame(): boolean {
+  try {
+    return window.self === window.top
+  } catch {
+    return false
+  }
+}
+
 export function canPickDirectory(): boolean {
-  return typeof (window as any).showDirectoryPicker === 'function'
+  return isTopFrame() && typeof (window as any).showDirectoryPicker === 'function'
 }
 
 export async function pickLocalFolder(): Promise<{
@@ -254,7 +262,7 @@ export async function pickLocalFolder(): Promise<{
       return { id, name: handle.name, hasGit: await hasGitDir(handle), readonly: false }
     } catch (e: any) {
       if (e?.name === 'AbortError') return null
-      // Fallback to read-only directory input when iframe blocks showDirectoryPicker
+      // Fallback to read-only directory input when iframe or browser blocks showDirectoryPicker
       return pickSnapshotFallback()
     }
   }
@@ -272,27 +280,61 @@ function pickSnapshotFallback(): Promise<{
     input.type = 'file'
     ;(input as any).webkitdirectory = true
     input.multiple = true
-    input.onchange = async () => {
-      const list = Array.from(input.files || [])
-      if (!list.length) return resolve(null)
-      const rootName = (list[0].webkitRelativePath || list[0].name).split('/')[0] || 'local-site'
-      const id = `local:${rootName}`
-      const map = new Map<string, string>()
-      const sizes: Record<string, number> = {}
-      let hasGit = false
-      for (const file of list) {
-        const rel = file.webkitRelativePath.split('/').slice(1).join('/')
-        if (rel === '.git' || rel.startsWith('.git/')) hasGit = true
-        if (!rel || rel.split('/').some((seg) => IGNORED.has(seg))) continue
-        sizes[rel] = file.size
-        if (file.size < 500_000 && /\.(md|ya?ml|toml|json|html|css|js|ts|txt|xml|svg)$/i.test(file.name)) {
-          map.set(rel, await file.text())
-        }
-      }
-      snapshotCache.set(id, map)
-      snapshotMeta.set(id, { sizes })
-      resolve({ id, name: rootName, hasGit, readonly: true })
+    input.style.position = 'fixed'
+    input.style.left = '-9999px'
+    input.style.opacity = '0'
+    input.style.pointerEvents = 'none'
+
+    let settled = false
+    const done = (result: { id: string; name: string; hasGit: boolean; readonly: boolean } | null) => {
+      if (settled) return
+      settled = true
+      input.remove()
+      resolve(result)
     }
+
+    input.addEventListener('cancel', () => done(null), { once: true })
+    input.addEventListener(
+      'change',
+      async () => {
+        const list = Array.from(input.files || [])
+        if (!list.length) return done(null)
+        const rootName = (list[0].webkitRelativePath || list[0].name).split('/')[0] || 'local-site'
+        const id = `local:${rootName}`
+        const map = new Map<string, string>()
+        const sizes: Record<string, number> = {}
+        let hasGit = false
+
+        const textFiles: { rel: string; file: File }[] = []
+        for (const file of list) {
+          const rel = file.webkitRelativePath.split('/').slice(1).join('/')
+          if (rel === '.git' || rel.startsWith('.git/')) hasGit = true
+          if (!rel || rel.split('/').some((seg) => IGNORED.has(seg))) continue
+          sizes[rel] = file.size
+          if (file.size < 500_000 && /\.(md|ya?ml|toml|json|html|css|js|ts|txt|xml|svg)$/i.test(file.name)) {
+            textFiles.push({ rel, file })
+          }
+        }
+
+        const BATCH = 16
+        for (let i = 0; i < textFiles.length; i += BATCH) {
+          await Promise.all(
+            textFiles.slice(i, i + BATCH).map(async ({ rel, file }) => {
+              try {
+                map.set(rel, await file.text())
+              } catch {}
+            }),
+          )
+        }
+
+        snapshotCache.set(id, map)
+        snapshotMeta.set(id, { sizes })
+        done({ id, name: rootName, hasGit, readonly: true })
+      },
+      { once: true },
+    )
+
+    document.body.appendChild(input)
     input.click()
   })
 }

@@ -9,6 +9,18 @@ export function isSafePath(path: string): boolean {
   return !path.split('/').some((seg) => seg === '..' || seg === '')
 }
 
+/** Deep-clone plain data while safely unwrapping Svelte 5 $state proxies. */
+export function clone<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value
+  if (value instanceof Date) return new Date(value.getTime()) as unknown as T
+  if (Array.isArray(value)) return value.map((item) => clone(item)) as unknown as T
+  const out: Record<string, any> = {}
+  for (const key of Object.keys(value)) {
+    out[key] = clone((value as Record<string, any>)[key])
+  }
+  return out as T
+}
+
 export function isSafeUrl(raw?: string): boolean {
   if (!raw) return false
   try {
@@ -67,6 +79,7 @@ export function withDefaults(input: Partial<CmsConfig> = {}): CmsConfig {
     },
     collections,
     dataSchemas: input.dataSchemas || {},
+    templateSchemas: input.templateSchemas || {},
     shortcodeSchemas: input.shortcodeSchemas || {},
     widgets,
   }
@@ -274,5 +287,27 @@ export const HUGO_CONFIG_FILES = [
   'config.json',
   'config/_default/hugo.toml',
   'config/_default/hugo.yaml',
+  'config/_default/hugo.yml',
+  'config/_default/hugo.json',
   'config/_default/config.toml',
+  'config/_default/config.yaml',
+  'config/_default/config.yml',
+  'config/_default/config.json',
 ]
+
+export function extractHugoBaseUrl(source: string, path: string): string | null {
+  const fmt = detectDataFormat(path)
+  if (!fmt) return null
+  const { value, error } = parseDataFile(source, fmt)
+  if (error || !value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const key = Object.keys(record).find((k) => {
+    const low = k.toLowerCase()
+    return low === 'baseurl' || low === 'base_url'
+  })
+  if (!key) return null
+  const raw = record[key]
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null
+}

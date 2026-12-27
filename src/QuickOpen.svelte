@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import { allPaths, app, go } from './store.svelte'
 
   let query = $state('')
@@ -27,17 +28,22 @@
 {#if app.quickOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
   <div class="backdrop" onclick={() => (app.quickOpen = false)}>
-    <div class="modal" style="max-width: 520px" onclick={(e) => e.stopPropagation()}>
-      <input
-        bind:this={inputEl}
-        class="input"
-        placeholder="Jump to file or path..."
-        bind:value={query}
-        onkeydown={(e) => {
-          if (e.key === 'Escape') app.quickOpen = false
-          else if (e.key === 'Enter' && matches[0]) open(matches[0])
-        }}
-      />
+    <div class="modal" role="dialog" aria-modal="true" tabindex="-1" style="max-width: 540px" onclick={(e) => e.stopPropagation()}>
+      <div class="row" style="flex-wrap: nowrap">
+        <input
+          bind:this={inputEl}
+          class="input"
+          placeholder="Jump to file or path..."
+          bind:value={query}
+          onkeydown={(e) => {
+            if (e.key === 'Escape') app.quickOpen = false
+            else if (e.key === 'Enter' && matches[0]) open(matches[0])
+          }}
+        />
+        <button type="button" class="btn btn-ghost btn-sm" aria-label="Close search" onclick={() => (app.quickOpen = false)}>
+          <Icon name="x" size={15} />
+        </button>
+      </div>
       <div class="stack" style="gap: 2px; margin-top: 10px; max-height: 360px; overflow-y: auto">
         {#each matches as path (path)}
           <div class="file-row" style="padding: 6px 8px">
@@ -47,9 +53,13 @@
               style="flex: 1; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis"
               onclick={() => open(path)}
             >
-              {path}
+              <Icon name="file" size={13} />
+              <span style="overflow: hidden; text-overflow: ellipsis">{path}</span>
             </button>
-            <button type="button" class="btn btn-ghost btn-sm" onclick={() => open(path, true)}>Raw</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick={() => open(path, true)}>
+              <Icon name="code" size={13} />
+              <span>Raw</span>
+            </button>
           </div>
         {/each}
         {#if !matches.length}

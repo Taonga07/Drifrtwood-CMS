@@ -1,6 +1,8 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import NavContainer from './NavContainer.svelte'
   import DataTree from './DataTree.svelte'
+  import { clone } from './frontmatter'
   import type { NavDisplayMode } from './types'
 
   const DEFAULTS: Record<string, any> = {
@@ -75,11 +77,11 @@
 
   function addEntry() {
     if (Array.isArray(current)) {
-      updateCurrent([...current, structuredClone(DEFAULTS[newType])])
+      updateCurrent([...current, clone(DEFAULTS[newType])])
     } else if (current && typeof current === 'object') {
       const k = newKey.trim()
       if (!k || k in current) return
-      updateCurrent({ ...current, [k]: structuredClone(DEFAULTS[newType]) })
+      updateCurrent({ ...current, [k]: clone(DEFAULTS[newType]) })
       newKey = ''
     }
   }
@@ -184,8 +186,8 @@
           {#snippet renderItem(item, i)}
             {@const entry = entries[i]}
             {@const isComplex = entry.val !== null && typeof entry.val === 'object'}
-            <div class="card" style="padding: 10px 12px">
-              <div class="spread" style="margin-bottom: {isComplex ? 8 : 0}px">
+            <div class="tree-row">
+              <div class="spread" style="margin-bottom: {isComplex ? 6 : 0}px">
                 <div class="row" style="flex: 1; min-width: 0; flex-wrap: nowrap">
                   {#if Array.isArray(current)}
                     <span class="mono muted small">[{entry.rawKey}]</span>
@@ -277,12 +279,18 @@
                 </div>
 
                 {#if !readOnly}
-                  <div class="row" style="gap: 2px">
+                  <div class="row" style="gap: 2px; flex-wrap: nowrap">
                     {#if Array.isArray(current)}
-                      <button type="button" class="btn btn-ghost btn-sm" disabled={i === 0} onclick={() => moveItem(i, -1)}>↑</button>
-                      <button type="button" class="btn btn-ghost btn-sm" disabled={i === current.length - 1} onclick={() => moveItem(i, 1)}>↓</button>
+                      <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="Move item up" title="Move up" disabled={i === 0} onclick={() => moveItem(i, -1)}>
+                        <Icon name="arrow-up" size={12} />
+                      </button>
+                      <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="Move item down" title="Move down" disabled={i === current.length - 1} onclick={() => moveItem(i, 1)}>
+                        <Icon name="arrow-down" size={12} />
+                      </button>
                     {/if}
-                    <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => deleteKey(entry.rawKey)}>×</button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label={`Delete ${entry.rawKey}`} title="Delete" style="color: var(--danger)" onclick={() => deleteKey(entry.rawKey)}>
+                      <Icon name="trash" size={12} />
+                    </button>
                   </div>
                 {/if}
               </div>

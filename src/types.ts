@@ -64,6 +64,13 @@ export interface DataFileSchema {
   fields?: FieldSchema[]
 }
 
+export interface TemplateSchema {
+  label?: string
+  description?: string
+  display?: NavDisplayMode
+  fields?: FieldSchema[]
+}
+
 export interface DashboardWidget {
   title: string
   collectionId?: string
@@ -93,6 +100,7 @@ export interface CmsConfig {
   theme?: CmsThemeConfig
   collections: CollectionSchema[]
   dataSchemas?: Record<string, DataFileSchema>
+  templateSchemas?: Record<string, TemplateSchema>
   shortcodeSchemas: Record<string, ShortcodeSchema>
   widgets: DashboardWidget[]
 }
@@ -116,6 +124,23 @@ export interface CommitInfo {
   message: string
   author?: string
   date?: string
+}
+
+export interface GitHubRepoInfo {
+  id: number
+  full_name: string
+  name: string
+  owner: string
+  private: boolean
+  default_branch: string
+  description?: string | null
+  homepage?: string | null
+  updated_at?: string | null
+  permissions?: {
+    admin?: boolean
+    push?: boolean
+    pull?: boolean
+  }
 }
 
 export type DraftKind = 'edit' | 'create' | 'delete' | 'move'
@@ -146,6 +171,8 @@ export interface RepoState {
   hasGit?: boolean
   readonly?: boolean
   schema: CmsConfig
+  hugoBaseUrl?: string
+  hugoConfigPath?: string
 }
 
 export interface RepoAdapter {

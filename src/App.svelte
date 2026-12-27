@@ -2,7 +2,9 @@
   import Auth from './Auth.svelte'
   import Dashboard from './Dashboard.svelte'
   import FileFinder from './FileFinder.svelte'
+  import Icon from './Icon.svelte'
   import QuickOpen from './QuickOpen.svelte'
+  import Sites from './Sites.svelte'
   import { isSafeUrl } from './frontmatter'
   import {
     allPaths,
@@ -10,6 +12,7 @@
     getActiveSite,
     getConflicts,
     getEffectiveSchema,
+    getEffectiveSiteUrl,
     getRoute,
     go,
     loadSite,
@@ -63,8 +66,10 @@
   })
 
   $effect(() => {
-    if (activeSite && (activeSite.mode === 'local' || app.tokenUnlocked)) {
-      if (!app.repo || app.repo.site.id !== activeSite.id) loadSite(activeSite)
+    if (app.signedInUser && activeSite && (activeSite.mode === 'local' || app.tokenUnlocked)) {
+      if (!app.needsReconnect && !app.loading && (!app.repo || app.repo.site.id !== activeSite.id)) {
+        loadSite(activeSite)
+      }
     }
   })
 
@@ -91,6 +96,7 @@
     menu = null
     const site = app.sites.find((s) => s.id === id)
     if (!site) return
+    app.needsReconnect = false
     app.activeSiteId = id
     try {
       localStorage.setItem('dw.activeSite', JSON.stringify(id))
@@ -99,17 +105,14 @@
     go('dash')
   }
 
-  let showAuth = $derived(
-    route.view === 'auth' ||
-      !activeSite ||
-      (activeSite.mode === 'github' && !app.tokenUnlocked),
-  )
+  let showAuth = $derived(!app.signedInUser)
+  let showGitHubConnect = $derived(!!app.signedInUser && (route.view === 'github' || route.view === 'auth'))
 </script>
 
 <svelte:window
   onclick={() => (menu = null)}
   onkeydown={(e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    if (app.signedInUser && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault()
       app.quickOpen = !app.quickOpen
     } else if (e.key === 'Escape') {
@@ -123,64 +126,89 @@
 <div class="shell">
   <!-- Top bar -->
   <header class="topbar">
-    {#if app.repo}
+    {#if app.signedInUser && app.repo && route.view !== 'sites'}
       <button
         type="button"
         class="btn btn-ghost btn-sm menu-toggle"
+        aria-label="Toggle sidebar"
         onclick={(e) => { e.stopPropagation(); app.sidebarOpen = !app.sidebarOpen }}
       >
-        ☰
+        <Icon name="menu" size={16} />
       </button>
     {/if}
 
-    <a class="brand" href="#dash">
+    <a
+      class={['brand', app.signedInUser && route.view === 'sites' && 'active']}
+      href={app.signedInUser ? '#sites' : '#auth'}
+      title={app.signedInUser ? 'View all sites' : 'Driftwood'}
+      aria-label={app.signedInUser ? 'Driftwood — view all sites' : 'Driftwood'}
+    >
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <path d="M4 7c4-2 8 2 16 0M4 12c5-2 9 2 16 0M4 17c4-2 10 2 16 0" />
       </svg>
       <span>Driftwood</span>
     </a>
 
-    {#if activeSite}
+    {#if app.signedInUser && activeSite}
       <span class="topbar-sep">/</span>
       <div class="drop">
         <button
           type="button"
           class="btn btn-ghost btn-sm"
+          title={activeSite.repo}
           onclick={(e) => { e.stopPropagation(); menu = menu === 'site' ? null : 'site' }}
         >
-          <span>{activeSite.repo}</span>
-          <span class="muted small">▾</span>
+          <Icon name={activeSite.mode === 'github' ? 'github' : 'folder'} size={14} />
+          <span class="topbar-crumb">{activeSite.repo}</span>
+          <Icon name="chevron-down" size={13} />
         </button>
         {#if menu === 'site'}
           <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
           <div class="drop-menu" onclick={(e) => e.stopPropagation()}>
+            <button type="button" class="drop-item" onclick={() => { menu = null; go('sites') }}>
+              <span class="nav-label"><Icon name="sites" size={14} /><span>All sites</span></span>
+              <span class="count">{app.sites.length}</span>
+            </button>
+            <hr class="drop-sep" />
             {#each app.sites as s (s.id)}
               <button type="button" class="drop-item" onclick={() => switchSite(s.id)}>
-                <span>{s.repo}</span>
+                <span class="nav-label">
+                  <Icon name={s.mode === 'github' ? 'github' : 'folder'} size={13} />
+                  <span>{s.repo}</span>
+                </span>
                 <span class="muted small">{s.mode}</span>
               </button>
             {/each}
             <hr class="drop-sep" />
-            <button type="button" class="drop-item" onclick={() => { menu = null; openLocalSite() }}>Open local folder</button>
-            <button type="button" class="drop-item" onclick={() => { menu = null; go('add') }}>Add GitHub site</button>
-            {#if activeSite.url && isSafeUrl(activeSite.url)}
-              <a class="drop-item" href={activeSite.url} target="_blank" rel="noopener">Open live site ↗</a>
+            <button type="button" class="drop-item" onclick={() => { menu = null; openLocalSite() }}>
+              <span class="nav-label"><Icon name="folder-plus" size={14} /><span>Open local folder</span></span>
+            </button>
+            <button type="button" class="drop-item" onclick={() => { menu = null; go('add') }}>
+              <span class="nav-label"><Icon name="plus" size={14} /><span>Add GitHub site</span></span>
+            </button>
+            {#if getEffectiveSiteUrl(activeSite) && isSafeUrl(getEffectiveSiteUrl(activeSite))}
+              <a class="drop-item" href={getEffectiveSiteUrl(activeSite)} target="_blank" rel="noopener">
+                <span class="nav-label"><Icon name="globe" size={14} /><span>Open live site</span></span>
+                <Icon name="external" size={12} />
+              </a>
             {/if}
           </div>
         {/if}
       </div>
     {/if}
 
-    {#if app.repo}
+    {#if app.signedInUser && app.repo}
       <span class="topbar-sep">/</span>
       <div class="drop">
         <button
           type="button"
           class="btn btn-ghost btn-sm mono"
+          title={app.repo.at || app.repo.branch}
           onclick={(e) => { e.stopPropagation(); menu = menu === 'branch' ? null : 'branch' }}
         >
-          <span>{app.repo.at ? app.repo.at.slice(0, 7) : app.repo.branch}</span>
-          <span class="muted small">▾</span>
+          <Icon name={app.repo.at ? 'commit' : 'branch'} size={13} />
+          <span class="topbar-crumb">{app.repo.at ? app.repo.at.slice(0, 7) : app.repo.branch}</span>
+          <Icon name="chevron-down" size={13} />
         </button>
         {#if menu === 'branch'}
           <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
@@ -191,7 +219,7 @@
                 class="drop-item mono"
                 onclick={() => { menu = null; loadSite(app.repo!.site, b.name, undefined) }}
               >
-                <span>{b.name}</span>
+                <span class="nav-label"><Icon name="branch" size={13} /><span>{b.name}</span></span>
                 {#if b.name === app.repo.branch && !app.repo.at}<span class="tag tag-accent">active</span>{/if}
               </button>
             {/each}
@@ -203,7 +231,10 @@
                   class="drop-item small"
                   onclick={() => { menu = null; loadSite(app.repo!.site, app.repo!.branch, c.sha) }}
                 >
-                  <span class="mono">{c.sha.slice(0, 7)}</span>
+                  <span class="nav-label">
+                    <Icon name="commit" size={12} />
+                    <span class="mono">{c.sha.slice(0, 7)}</span>
+                  </span>
                   <span class="muted" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
                     {c.message.split('\n')[0]}
                   </span>
@@ -216,65 +247,109 @@
     {/if}
 
     <div class="topbar-right">
-      {#if draftCount}
-        <button type="button" class="btn btn-ghost btn-sm" onclick={() => go('dash')}>
-          <span class="count count-accent">{stagedCount}/{draftCount}</span>
-        </button>
-      {/if}
-      {#if conflictCount}
-        <button type="button" class="btn btn-ghost btn-sm" onclick={() => go('dash')}>
-          <span class="count count-warn">{conflictCount} conflict{conflictCount === 1 ? '' : 's'}</span>
-        </button>
-      {/if}
-      {#if app.repo}
-        <button type="button" class="btn btn-sm" onclick={() => (app.quickOpen = true)}>
-          Search <span class="muted small mono">⌘K</span>
-        </button>
+      {#if !app.signedInUser}
         <button
           type="button"
-          class="btn btn-ghost btn-sm"
-          disabled={app.pulling}
-          onclick={() => loadSite(app.repo!.site, app.repo!.branch, app.repo!.at, true)}
+          class="btn btn-ghost btn-sm btn-icon"
+          aria-label={app.dark ? 'Switch to light mode' : 'Switch to dark mode'}
+          onclick={() => setDark(!app.dark)}
         >
-          {app.pulling ? '...' : app.repo.site.mode === 'local' ? 'Refresh' : 'Pull'}
+          <Icon name={app.dark ? 'sun' : 'moon'} size={15} />
         </button>
-      {/if}
-
-      <div class="drop">
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm"
-          aria-label="Account menu"
-          onclick={(e) => { e.stopPropagation(); menu = menu === 'user' ? null : 'user' }}
-        >
-          ⋯
-        </button>
-        {#if menu === 'user'}
-          <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-          <div class="drop-menu right" onclick={(e) => e.stopPropagation()}>
-            <button type="button" class="drop-item" onclick={() => { setDark(!app.dark); menu = null }}>
-              {app.dark ? 'Light mode' : 'Dark mode'}
-            </button>
-            <button type="button" class="drop-item" onclick={() => { menu = null; go('settings') }}>Settings</button>
-            <button type="button" class="drop-item" onclick={() => { menu = null; go('schemas') }}>Schemas & Config</button>
-            {#if app.tokenUnlocked || app.hasEncryptedToken}
-              <hr class="drop-sep" />
-              {#if app.tokenUnlocked}
-                <button type="button" class="drop-item" onclick={() => { menu = null; lockSession() }}>Lock session</button>
-              {/if}
-              <button type="button" class="drop-item danger" onclick={() => { menu = null; signOut() }}>Sign out</button>
-            {/if}
-          </div>
+      {:else}
+        {#if draftCount}
+          <button type="button" class="btn btn-ghost btn-sm" title="View pending changes" onclick={() => go('dash')}>
+            <span class="count count-accent">{stagedCount}/{draftCount}</span>
+          </button>
         {/if}
-      </div>
+        {#if conflictCount}
+          <button type="button" class="btn btn-ghost btn-sm" title="View conflicts" onclick={() => go('dash')}>
+            <span class="count count-warn">{conflictCount} conflict{conflictCount === 1 ? '' : 's'}</span>
+          </button>
+        {/if}
+        {#if app.repo}
+          <button type="button" class="btn btn-sm" onclick={() => (app.quickOpen = true)}>
+            <Icon name="search" size={13} />
+            <span>Search</span>
+            <span class="muted small mono">⌘K</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            disabled={app.pulling}
+            onclick={() => loadSite(app.repo!.site, app.repo!.branch, app.repo!.at, true)}
+          >
+            <Icon name="refresh" size={13} />
+            <span>{app.pulling ? '...' : app.repo.site.mode === 'local' ? 'Refresh' : 'Pull'}</span>
+          </button>
+        {/if}
+
+        <div class="drop">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            aria-label="Account menu"
+            onclick={(e) => { e.stopPropagation(); menu = menu === 'user' ? null : 'user' }}
+          >
+            <Icon name="more" size={16} />
+          </button>
+          {#if menu === 'user'}
+            <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+            <div class="drop-menu right" onclick={(e) => e.stopPropagation()}>
+              <div class="small muted" style="padding: 5px 8px; font-weight: 500">{app.signedInUser}</div>
+              <hr class="drop-sep" />
+              <button type="button" class="drop-item" onclick={() => { menu = null; go('sites') }}>
+                <span class="nav-label"><Icon name="sites" size={14} /><span>All sites</span></span>
+              </button>
+              <button type="button" class="drop-item" onclick={() => { setDark(!app.dark); menu = null }}>
+                <span class="nav-label">
+                  <Icon name={app.dark ? 'sun' : 'moon'} size={14} />
+                  <span>{app.dark ? 'Light mode' : 'Dark mode'}</span>
+                </span>
+              </button>
+              {#if activeSite}
+                <button type="button" class="drop-item" onclick={() => { menu = null; go('settings') }}>
+                  <span class="nav-label"><Icon name="settings" size={14} /><span>Site Settings</span></span>
+                </button>
+              {/if}
+              {#if app.repo}
+                <button type="button" class="drop-item" onclick={() => { menu = null; go('schemas') }}>
+                  <span class="nav-label"><Icon name="layers" size={14} /><span>Schemas</span></span>
+                </button>
+              {/if}
+              <hr class="drop-sep" />
+              {#if app.tokenUnlocked || app.hasEncryptedToken}
+                <button type="button" class="drop-item" onclick={() => { menu = null; signOut() }}>
+                  <span class="nav-label"><Icon name="github" size={14} /><span>Disconnect GitHub</span></span>
+                </button>
+              {:else}
+                <button type="button" class="drop-item" onclick={() => { menu = null; go('github') }}>
+                  <span class="nav-label"><Icon name="github" size={14} /><span>Connect GitHub</span></span>
+                </button>
+              {/if}
+              <button type="button" class="drop-item danger" onclick={() => { menu = null; lockSession() }}>
+                <span class="nav-label"><Icon name="logout" size={14} /><span>Lock & sign out</span></span>
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
     </div>
   </header>
 
   <div class="shell-body">
-    {#if app.repo && !showAuth && route.view !== 'add' && route.view !== 'settings'}
-      <aside class="sider" class:open={app.sidebarOpen}>
-        <a class="nav-item" class:active={route.view === 'dash'} href="#dash">
-          <span>Dashboard</span>
+    {#if app.repo && !showAuth && route.view !== 'add' && route.view !== 'sites'}
+      {#if app.sidebarOpen}
+        <button
+          type="button"
+          class="sider-backdrop"
+          aria-label="Close navigation"
+          onclick={() => (app.sidebarOpen = false)}
+        ></button>
+      {/if}
+      <aside class={['sider', app.sidebarOpen && 'open']}>
+        <a class={['nav-item', route.view === 'dash' && 'active']} href="#dash">
+          <span class="nav-label"><Icon name="dashboard" size={14} /><span>Dashboard</span></span>
           {#if draftCount}<span class="count count-accent">{draftCount}</span>{/if}
         </a>
 
@@ -284,34 +359,48 @@
           {/if}
           {#each group.items as col (col.id)}
             <a
-              class="nav-item"
-              class:active={route.view === 'col' && route.arg === col.id}
+              class={['nav-item', route.view === 'col' && route.arg === col.id && 'active']}
               href={`#col/${encodeURIComponent(col.id)}`}
             >
-              <span>{col.label}</span>
+              <span class="nav-label"><Icon name="folder" size={14} /><span>{col.label}</span></span>
               <span class="count">{collectionCount(col)}</span>
             </a>
           {/each}
         {/each}
 
-        <a class="nav-item" class:active={route.view === 'pages'} href="#pages">
-          <span>All files</span>
+        <a class={['nav-item', route.view === 'pages' && 'active']} href="#pages">
+          <span class="nav-label"><Icon name="files" size={14} /><span>All files</span></span>
           <span class="count">{paths.length}</span>
         </a>
         <hr class="nav-sep" />
-        <a class="nav-item" class:active={route.view === 'schemas'} href="#schemas">
-          <span>Schemas & Config</span>
+        <a class={['nav-item', route.view === 'schemas' && 'active']} href="#schemas">
+          <span class="nav-label"><Icon name="layers" size={14} /><span>Schemas</span></span>
+        </a>
+        <a class={['nav-item', route.view === 'settings' && 'active']} href="#settings">
+          <span class="nav-label"><Icon name="settings" size={14} /><span>Site Settings</span></span>
+        </a>
+        <a class="nav-item" href="#sites">
+          <span class="nav-label"><Icon name="sites" size={14} /><span>All sites</span></span>
+          <span class="count">{app.sites.length}</span>
         </a>
       </aside>
     {/if}
 
     <main class="content">
-      {#if route.view === 'add'}
+      {#if showAuth}
+        <Auth mode="auth" />
+      {:else if showGitHubConnect}
+        <Auth mode="github" />
+      {:else if route.view === 'sites' || !activeSite}
+        <Sites />
+      {:else if route.view === 'add'}
         <Auth mode="add" />
       {:else if route.view === 'settings'}
-        <Auth mode="settings" />
-      {:else if showAuth}
-        <Auth mode="auth" />
+        {#await import('./SiteSettings.svelte') then { default: SiteSettings }}
+          <SiteSettings />
+        {/await}
+      {:else if activeSite.mode === 'github' && !app.tokenUnlocked}
+        <Auth mode="github" />
       {:else if app.needsReconnect && activeSite}
         <div class="auth-wrap">
           <div class="auth-card stack">
@@ -320,10 +409,16 @@
               Grant access to <strong>{activeSite.repo}</strong> to resume editing local files.
             </p>
             <button type="button" class="btn btn-primary btn-block" onclick={() => loadSite(activeSite)}>
-              Reconnect {activeSite.repo}
+              <Icon name="refresh" size={14} />
+              <span>Reconnect {activeSite.repo}</span>
             </button>
             <button type="button" class="btn btn-block" onclick={openLocalSite}>
-              Pick a different folder
+              <Icon name="folder-plus" size={14} />
+              <span>Pick a different folder</span>
+            </button>
+            <button type="button" class="btn btn-ghost btn-block" onclick={() => go('sites')}>
+              <Icon name="sites" size={14} />
+              <span>View all sites</span>
             </button>
           </div>
         </div>
@@ -348,7 +443,9 @@
   </div>
 </div>
 
-<QuickOpen />
+{#if app.signedInUser}
+  <QuickOpen />
+{/if}
 
 {#if app.toasts.length}
   <div class="toasts">

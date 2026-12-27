@@ -1,43 +1,39 @@
 <script lang="ts">
-  import DataTree from './DataTree.svelte'
-  import { HUGO_CONFIG_FILES, detectDataFormat, parseDataFile, stringifyDataFile } from './frontmatter'
+  import Icon, { type IconName } from './Icon.svelte'
+  import { clone } from './frontmatter'
   import { inferSchemas } from './infer'
-  import { allPaths, app, getEffectiveSchema, notify, readText, saveDraft, saveSchemaChanges } from './store.svelte'
+  import { isTemplateLayout } from './schema'
+  import { allPaths, app, getEffectiveSchema, go, notify, readText, saveSchemaChanges } from './store.svelte'
   import type { CmsConfig, FieldSchema, FieldType, NavDisplayMode } from './types'
 
   const FIELD_TYPES: FieldType[] = ['string', 'text', 'number', 'boolean', 'date', 'list', 'select', 'color']
   const NAV_MODES: NavDisplayMode[] = ['list', 'tabs', 'collapse', 'steps', 'menu', 'segmented']
 
-  let tab = $state<'collections' | 'shortcodes' | 'dashboard' | 'cms' | 'theme' | 'hugo' | 'raw'>('collections')
-  let draft = $state<CmsConfig>(structuredClone(getEffectiveSchema()))
+  let tab = $state<'collections' | 'data' | 'templates' | 'shortcodes' | 'raw'>('collections')
+  let draft = $state<CmsConfig>(clone(getEffectiveSchema()))
   let rawJson = $state('')
   let inferring = $state(false)
 
-  // Hugo config state
-  let hugoFiles = $derived(
-    HUGO_CONFIG_FILES.filter((p) => allPaths().includes(p)),
+  let newDataKey = $state('')
+  let newTemplatePath = $state('')
+  let newScName = $state('')
+
+  let paths = $derived(allPaths())
+  let dataEntries = $derived(Object.entries(draft.dataSchemas || {}))
+  let templateEntries = $derived(Object.entries(draft.templateSchemas || {}))
+  let scEntries = $derived(Object.entries(draft.shortcodeSchemas || {}))
+
+  let discoveredDataFiles = $derived(
+    paths.filter((p) => {
+      const prefix = draft.dataPath.replace(/\/+$/, '') + '/'
+      return p.startsWith(prefix) && /\.(ya?ml|toml|json)$/i.test(p)
+    }),
   )
-  let activeHugoPath = $state('')
-  let hugoText = $state('')
-  let hugoMode = $state<'gui' | 'raw'>('gui')
-
-  $effect(() => {
-    const first = hugoFiles[0] || ''
-    if (!activeHugoPath && first) activeHugoPath = first
-  })
-
-  $effect(() => {
-    if (tab === 'hugo' && activeHugoPath) {
-      readText(activeHugoPath).then((t) => (hugoText = t))
-    }
-  })
+  let discoveredTemplates = $derived(paths.filter(isTemplateLayout))
 
   $effect(() => {
     if (tab === 'raw') rawJson = JSON.stringify(draft, null, 2)
   })
-
-  let scEntries = $derived(Object.entries(draft.shortcodeSchemas || {}))
-  let newScName = $state('')
 
   function addField(list: FieldSchema[]) {
     list.push({ key: '', label: '', type: 'string' })
@@ -53,9 +49,39 @@
     })
   }
 
+  function addDataSchema(path?: string) {
+    const clean = (path ?? newDataKey).trim()
+    if (!clean) return
+    draft.dataSchemas ||= {}
+    if (draft.dataSchemas[clean]) {
+      notify(`Schema for "${clean}" already exists.`, 'warn')
+      return
+    }
+    const label = clean.split('/').pop()?.replace(/\.(ya?ml|toml|json)$/i, '') || clean
+    draft.dataSchemas[clean] = { label, description: '', display: 'list', fields: [] }
+    if (!path) newDataKey = ''
+  }
+
+  function addTemplateSchema(path?: string) {
+    const clean = (path ?? newTemplatePath).trim()
+    if (!clean) return
+    draft.templateSchemas ||= {}
+    if (draft.templateSchemas[clean]) {
+      notify(`Schema for "${clean}" already exists.`, 'warn')
+      return
+    }
+    const label = clean.replace(/^layouts\//, '').replace(/\.html$/i, '')
+    draft.templateSchemas[clean] = { label, description: '', display: 'list', fields: [] }
+    if (!path) newTemplatePath = ''
+  }
+
   function addShortcode() {
     const name = newScName.trim().replace(/[^\w-]/g, '')
-    if (!name || draft.shortcodeSchemas[name]) return
+    if (!name) return
+    if (draft.shortcodeSchemas[name]) {
+      notify(`Shortcode "${name}" already exists.`, 'warn')
+      return
+    }
     draft.shortcodeSchemas[name] = { selfClosing: true, display: 'list', params: [] }
     newScName = ''
   }
@@ -63,7 +89,7 @@
   async function runInfer() {
     inferring = true
     try {
-      const next = await inferSchemas(app.repo!.files, structuredClone(draft), (p) => readText(p))
+      const next = await inferSchemas(app.repo!.files, clone(draft), (p) => readText(p))
       draft = next
       if (tab === 'raw') rawJson = JSON.stringify(next, null, 2)
       notify(
@@ -85,53 +111,42 @@
       notify('Invalid JSON: ' + e.message, 'err')
     }
   }
-
-  function saveHugo() {
-    if (!activeHugoPath) return
-    saveDraft(activeHugoPath, hugoText)
-    notify(`Saved ${activeHugoPath} to drafts`, 'ok')
-  }
-
-  function createHugoToml() {
-    const starter = `baseURL = "https://example.org/"\nlanguageCode = "en-us"\ntitle = "My Hugo Site"\n`
-    saveDraft('hugo.toml', starter)
-    activeHugoPath = 'hugo.toml'
-    hugoText = starter
-    notify('Created hugo.toml in drafts', 'ok')
-  }
-
-  let hugoFormat = $derived(activeHugoPath ? detectDataFormat(activeHugoPath) || 'toml' : 'toml')
-  let hugoParsed = $derived(activeHugoPath ? parseDataFile(hugoText, hugoFormat) : null)
 </script>
 
-<div class="container stack" style="gap: 14px">
+<div class="container stack" style="gap: 10px">
   <div class="page-head" style="margin-bottom: 0">
     <div>
-      <h1>Schemas & Config</h1>
-      <p class="page-sub">Collections, shortcodes, dashboard widgets, CMS settings, theme tokens, and Hugo config</p>
+      <h1>Schemas</h1>
+      <p class="page-sub">Define forms and structure for collections, data files, templates, and shortcodes</p>
     </div>
     <div class="row">
       <button type="button" class="btn" disabled={inferring || !!app.repo?.at} onclick={runInfer}>
-        {inferring ? 'Inferring...' : 'Infer from repo'}
+        <Icon name="sparkles" size={14} />
+        <span>{inferring ? 'Inferring...' : 'Infer from repo'}</span>
       </button>
       <button type="button" class="btn btn-primary" disabled={!!app.repo?.at} onclick={saveAll}>
-        Save to drafts
+        <Icon name="save" size={14} />
+        <span>Save to drafts</span>
       </button>
     </div>
   </div>
 
   <div class="tabs">
     {#each [
-      ['collections', 'Collections'],
-      ['shortcodes', 'Shortcodes'],
-      ['dashboard', 'Dashboard'],
-      ['cms', 'CMS Config'],
-      ['theme', 'Theme'],
-      ['hugo', 'Hugo Config'],
-      ['raw', 'Raw JSON'],
-    ] as [id, lbl] (id)}
-      <button type="button" class="tab-btn" class:active={tab === id} onclick={() => (tab = id as typeof tab)}>
-        {lbl}
+      ['collections', 'Collections', 'folder'],
+      ['data', 'Data files', 'files'],
+      ['templates', 'Templates', 'layout'],
+      ['shortcodes', 'Shortcodes', 'code'],
+      ['raw', 'Raw JSON', 'braces'],
+    ] as [id, lbl, ic] (id)}
+      <button
+        type="button"
+        class={['tab-btn row', tab === id && 'active']}
+        style="gap: 6px; flex-wrap: nowrap"
+        onclick={() => (tab = id as typeof tab)}
+      >
+        <Icon name={ic as IconName} size={13} />
+        <span>{lbl}</span>
       </button>
     {/each}
   </div>
@@ -142,7 +157,10 @@
         <div class="card stack">
           <div class="spread">
             <strong>{col.label || col.id || `Collection ${ci + 1}`}</strong>
-            <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => draft.collections.splice(ci, 1)}>Remove</button>
+            <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => draft.collections.splice(ci, 1)}>
+              <Icon name="trash" size={13} />
+              <span>Remove</span>
+            </button>
           </div>
           <div class="grid-form">
             <div><label class="field-label" for={`cid-${ci}`}>ID</label><input id={`cid-${ci}`} class="input mono" bind:value={col.id} /></div>
@@ -159,7 +177,10 @@
           <div style="border-top: 1px solid var(--border); padding-top: 10px">
             <div class="spread" style="margin-bottom: 8px">
               <span class="field-label" style="margin: 0">Frontmatter fields</span>
-              <button type="button" class="btn btn-sm" onclick={() => addField((col.fields ||= []))}>+ Field</button>
+              <button type="button" class="btn btn-sm" onclick={() => addField((col.fields ||= []))}>
+                <Icon name="plus" size={13} />
+                <span>Field</span>
+              </button>
             </div>
             <div class="stack" style="gap: 6px">
               {#each col.fields || [] as f, fi (fi)}
@@ -172,27 +193,255 @@
                   <input class="input input-sm" style="flex: 1; min-width: 110px" placeholder="Placeholder" bind:value={f.placeholder} />
                   <input class="input input-sm mono" style="width: 120px" placeholder="Regex pattern" bind:value={f.pattern} />
                   <label class="row small muted"><input type="checkbox" bind:checked={f.required} /> Req</label>
-                  <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => col.fields?.splice(fi, 1)}>×</button>
+                  <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove field" style="color: var(--danger)" onclick={() => col.fields?.splice(fi, 1)}>
+                    <Icon name="x" size={13} />
+                  </button>
                 </div>
               {/each}
             </div>
           </div>
         </div>
       {/each}
-      <div><button type="button" class="btn" onclick={addCollection}>+ Add collection</button></div>
+      <div>
+        <button type="button" class="btn" onclick={addCollection}>
+          <Icon name="plus" size={13} />
+          <span>Add collection</span>
+        </button>
+      </div>
+    </div>
+
+  {:else if tab === 'data'}
+    <div class="stack">
+      <div class="card stack" style="padding: 12px">
+        <div class="row">
+          <input
+            class="input mono"
+            style="max-width: 300px"
+            placeholder={`${draft.dataPath}/site.yaml`}
+            list="dw-data-files"
+            bind:value={newDataKey}
+            onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addDataSchema() } }}
+          />
+          <button type="button" class="btn" disabled={!newDataKey.trim()} onclick={() => addDataSchema()}>
+            <Icon name="plus" size={13} />
+            <span>Add data schema</span>
+          </button>
+        </div>
+        <datalist id="dw-data-files">
+          {#each discoveredDataFiles as df (df)}
+            <option value={df}></option>
+          {/each}
+        </datalist>
+
+        {#if discoveredDataFiles.some((df) => !(draft.dataSchemas && df in draft.dataSchemas))}
+          <div class="row" style="gap: 6px">
+            <span class="muted small">Detected files:</span>
+            {#each discoveredDataFiles.filter((df) => !(draft.dataSchemas && df in draft.dataSchemas)).slice(0, 10) as df (df)}
+              <button type="button" class="btn btn-ghost btn-sm mono" onclick={() => addDataSchema(df)}>
+                <Icon name="plus" size={11} />
+                <span>{df}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      {#if !dataEntries.length}
+        <div class="card muted small" style="padding: 28px; text-align: center">
+          No data file schemas yet. Add a file path above or click <strong>Infer from repo</strong>.
+        </div>
+      {/if}
+
+      {#each dataEntries as [key, ds] (key)}
+        <div class="card stack">
+          <div class="spread">
+            <div class="row">
+              <Icon name="files" size={14} />
+              <strong class="mono">{key}</strong>
+            </div>
+            <div class="row" style="gap: 4px">
+              {#if paths.includes(key)}
+                <button type="button" class="btn btn-ghost btn-sm" onclick={() => go(`edit/${encodeURIComponent(key)}`)}>
+                  <Icon name="edit" size={13} />
+                  <span>Open file</span>
+                </button>
+              {/if}
+              <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => delete draft.dataSchemas![key]}>
+                <Icon name="trash" size={13} />
+                <span>Remove</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="grid-form">
+            <div><label class="field-label" for={`dl-${key}`}>Label</label><input id={`dl-${key}`} class="input" bind:value={ds.label} /></div>
+            <div>
+              <label class="field-label" for={`ddisp-${key}`}>Display mode</label>
+              <select id={`ddisp-${key}`} class="select" bind:value={ds.display}>
+                {#each NAV_MODES as m (m)}<option value={m}>{m}</option>{/each}
+              </select>
+            </div>
+            <div><label class="field-label" for={`ddesc-${key}`}>Description</label><input id={`ddesc-${key}`} class="input" bind:value={ds.description} /></div>
+          </div>
+
+          <div style="border-top: 1px solid var(--border); padding-top: 10px">
+            <div class="spread" style="margin-bottom: 8px">
+              <span class="field-label" style="margin: 0">Fields</span>
+              <button type="button" class="btn btn-sm" onclick={() => addField((ds.fields ||= []))}>
+                <Icon name="plus" size={13} />
+                <span>Field</span>
+              </button>
+            </div>
+            <div class="stack" style="gap: 6px">
+              {#each ds.fields || [] as f, fi (fi)}
+                <div class="row" style="gap: 6px">
+                  <input class="input input-sm mono" style="width: 120px" placeholder="key" bind:value={f.key} />
+                  <input class="input input-sm" style="width: 130px" placeholder="Label" bind:value={f.label} />
+                  <select class="select select-sm" style="width: 105px" bind:value={f.type}>
+                    {#each FIELD_TYPES as t (t)}<option value={t}>{t}</option>{/each}
+                  </select>
+                  <input class="input input-sm" style="flex: 1; min-width: 110px" placeholder="Placeholder" bind:value={f.placeholder} />
+                  <label class="row small muted"><input type="checkbox" bind:checked={f.required} /> Req</label>
+                  <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove field" style="color: var(--danger)" onclick={() => ds.fields?.splice(fi, 1)}>
+                    <Icon name="x" size={13} />
+                  </button>
+                </div>
+              {/each}
+            </div>
+          </div>
+        </div>
+      {/each}
+    </div>
+
+  {:else if tab === 'templates'}
+    <div class="stack">
+      <div class="card stack" style="padding: 12px">
+        <div class="row">
+          <input
+            class="input mono"
+            style="max-width: 320px"
+            placeholder={`${draft.layoutsPath}/_default/single.html`}
+            list="dw-template-files"
+            bind:value={newTemplatePath}
+            onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTemplateSchema() } }}
+          />
+          <button type="button" class="btn" disabled={!newTemplatePath.trim()} onclick={() => addTemplateSchema()}>
+            <Icon name="plus" size={13} />
+            <span>Add template schema</span>
+          </button>
+        </div>
+        <datalist id="dw-template-files">
+          {#each discoveredTemplates as tp (tp)}
+            <option value={tp}></option>
+          {/each}
+        </datalist>
+
+        {#if discoveredTemplates.some((tp) => !(draft.templateSchemas && tp in draft.templateSchemas))}
+          <div class="row" style="gap: 6px">
+            <span class="muted small">Detected templates:</span>
+            {#each discoveredTemplates.filter((tp) => !(draft.templateSchemas && tp in draft.templateSchemas)).slice(0, 10) as tp (tp)}
+              <button type="button" class="btn btn-ghost btn-sm mono" onclick={() => addTemplateSchema(tp)}>
+                <Icon name="plus" size={11} />
+                <span>{tp}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      {#if !templateEntries.length}
+        <div class="card muted small" style="padding: 28px; text-align: center">
+          No template schemas yet. Select a detected layout file above or add one manually. Schemas save directly into the template's Hugo comment header.
+        </div>
+      {/if}
+
+      {#each templateEntries as [path, ts] (path)}
+        <div class="card stack">
+          <div class="spread">
+            <div class="row">
+              <Icon name="layout" size={14} />
+              <strong class="mono">{path}</strong>
+            </div>
+            <div class="row" style="gap: 4px">
+              {#if paths.includes(path)}
+                <button type="button" class="btn btn-ghost btn-sm" onclick={() => go(`raw/${encodeURIComponent(path)}`)}>
+                  <Icon name="code" size={13} />
+                  <span>Edit template</span>
+                </button>
+              {/if}
+              <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => delete draft.templateSchemas![path]}>
+                <Icon name="trash" size={13} />
+                <span>Remove</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="grid-form">
+            <div><label class="field-label" for={`tl-${path}`}>Label</label><input id={`tl-${path}`} class="input" bind:value={ts.label} /></div>
+            <div>
+              <label class="field-label" for={`tdisp-${path}`}>Display mode</label>
+              <select id={`tdisp-${path}`} class="select" bind:value={ts.display}>
+                {#each NAV_MODES as m (m)}<option value={m}>{m}</option>{/each}
+              </select>
+            </div>
+            <div><label class="field-label" for={`tdesc-${path}`}>Description</label><input id={`tdesc-${path}`} class="input" bind:value={ts.description} /></div>
+          </div>
+
+          <div style="border-top: 1px solid var(--border); padding-top: 10px">
+            <div class="spread" style="margin-bottom: 8px">
+              <span class="field-label" style="margin: 0">Template fields</span>
+              <button type="button" class="btn btn-sm" onclick={() => addField((ts.fields ||= []))}>
+                <Icon name="plus" size={13} />
+                <span>Field</span>
+              </button>
+            </div>
+            <div class="stack" style="gap: 6px">
+              {#each ts.fields || [] as f, fi (fi)}
+                <div class="row" style="gap: 6px">
+                  <input class="input input-sm mono" style="width: 120px" placeholder="key" bind:value={f.key} />
+                  <input class="input input-sm" style="width: 130px" placeholder="Label" bind:value={f.label} />
+                  <select class="select select-sm" style="width: 105px" bind:value={f.type}>
+                    {#each FIELD_TYPES as t (t)}<option value={t}>{t}</option>{/each}
+                  </select>
+                  <input class="input input-sm" style="flex: 1; min-width: 110px" placeholder="Placeholder" bind:value={f.placeholder} />
+                  <label class="row small muted"><input type="checkbox" bind:checked={f.required} /> Req</label>
+                  <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove field" style="color: var(--danger)" onclick={() => ts.fields?.splice(fi, 1)}>
+                    <Icon name="x" size={13} />
+                  </button>
+                </div>
+              {/each}
+            </div>
+          </div>
+        </div>
+      {/each}
     </div>
 
   {:else if tab === 'shortcodes'}
     <div class="stack">
       <div class="row">
-        <input class="input mono" style="max-width: 220px" placeholder="New shortcode name" bind:value={newScName} />
-        <button type="button" class="btn" disabled={!newScName.trim()} onclick={addShortcode}>+ Add shortcode</button>
+        <input
+          class="input mono"
+          style="max-width: 220px"
+          placeholder="New shortcode name"
+          bind:value={newScName}
+          onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addShortcode() } }}
+        />
+        <button type="button" class="btn" disabled={!newScName.trim()} onclick={addShortcode}>
+          <Icon name="plus" size={13} />
+          <span>Add shortcode</span>
+        </button>
       </div>
       {#each scEntries as [name, sc] (name)}
         <div class="card stack">
           <div class="spread">
-            <strong class="mono">{name}</strong>
-            <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => delete draft.shortcodeSchemas[name]}>Remove</button>
+            <div class="row">
+              <Icon name="code" size={14} />
+              <strong class="mono">{name}</strong>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => delete draft.shortcodeSchemas[name]}>
+              <Icon name="trash" size={13} />
+              <span>Remove</span>
+            </button>
           </div>
           <div class="grid-form">
             <div>
@@ -213,7 +462,10 @@
           <div style="border-top: 1px solid var(--border); padding-top: 10px">
             <div class="spread" style="margin-bottom: 8px">
               <span class="field-label" style="margin: 0">Parameters</span>
-              <button type="button" class="btn btn-sm" onclick={() => addField((sc.params ||= []))}>+ Param</button>
+              <button type="button" class="btn btn-sm" onclick={() => addField((sc.params ||= []))}>
+                <Icon name="plus" size={13} />
+                <span>Param</span>
+              </button>
             </div>
             <div class="stack" style="gap: 6px">
               {#each sc.params || [] as f, fi (fi)}
@@ -224,102 +476,15 @@
                     {#each FIELD_TYPES as t (t)}<option value={t}>{t}</option>{/each}
                   </select>
                   <label class="row small muted"><input type="checkbox" bind:checked={f.required} /> Req</label>
-                  <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => sc.params?.splice(fi, 1)}>×</button>
+                  <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove parameter" style="color: var(--danger)" onclick={() => sc.params?.splice(fi, 1)}>
+                    <Icon name="x" size={13} />
+                  </button>
                 </div>
               {/each}
             </div>
           </div>
         </div>
       {/each}
-    </div>
-
-  {:else if tab === 'dashboard'}
-    <div class="stack">
-      {#each draft.widgets as w, wi (wi)}
-        <div class="card row">
-          <div style="flex: 1"><label class="field-label" for={`wt-${wi}`}>Title</label><input id={`wt-${wi}`} class="input" bind:value={w.title} /></div>
-          <div style="flex: 1">
-            <label class="field-label" for={`wc-${wi}`}>Collection</label>
-            <select id={`wc-${wi}`} class="select" bind:value={w.collectionId}>
-              <option value="">Pending changes</option>
-              {#each draft.collections as c (c.id)}<option value={c.id}>{c.label}</option>{/each}
-            </select>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger); margin-top: 18px" onclick={() => draft.widgets.splice(wi, 1)}>Remove</button>
-        </div>
-      {/each}
-      <div><button type="button" class="btn" onclick={() => draft.widgets.push({ title: 'New widget' })}>+ Add widget</button></div>
-    </div>
-
-  {:else if tab === 'cms'}
-    <div class="card grid-form">
-      <div><label class="field-label" for="cms-name">Site name</label><input id="cms-name" class="input" bind:value={draft.siteName} /></div>
-      <div><label class="field-label" for="cms-content">Content folder</label><input id="cms-content" class="input mono" bind:value={draft.contentPath} /></div>
-      <div><label class="field-label" for="cms-data">Data folder</label><input id="cms-data" class="input mono" bind:value={draft.dataPath} /></div>
-      <div><label class="field-label" for="cms-layouts">Layouts folder</label><input id="cms-layouts" class="input mono" bind:value={draft.layoutsPath} /></div>
-      <div>
-        <label class="field-label" for="cms-fmt">Default frontmatter</label>
-        <select id="cms-fmt" class="select" bind:value={draft.defaultFormat}>
-          <option value="yaml">YAML</option>
-          <option value="toml">TOML</option>
-          <option value="json">JSON</option>
-        </select>
-      </div>
-      <div>
-        <label class="field-label" for="cms-mode">Default editor mode</label>
-        <select id="cms-mode" class="select" bind:value={draft.defaultEditorMode}>
-          <option value="gui">GUI</option>
-          <option value="raw">Raw</option>
-        </select>
-      </div>
-      <label class="row small" style="padding-top: 18px; cursor: pointer">
-        <input type="checkbox" bind:checked={draft.autosave} />
-        <span>Autosave drafts</span>
-      </label>
-    </div>
-
-  {:else if tab === 'theme'}
-    <div class="card stack">
-      <div class="row">
-        <label class="row small" style="cursor: pointer"><input type="checkbox" bind:checked={draft.theme!.compact} /><span>Compact mode</span></label>
-        <label class="row small" style="cursor: pointer"><input type="checkbox" bind:checked={draft.theme!.wireframe} /><span>Wireframe mode</span></label>
-      </div>
-      <div class="grid-form">
-        <div><label class="field-label" for="th-acc">Accent (light)</label><input id="th-acc" class="input mono" bind:value={draft.theme!.accent} placeholder="#1f6f78" /></div>
-        <div><label class="field-label" for="th-dacc">Accent (dark)</label><input id="th-dacc" class="input mono" bind:value={draft.theme!.darkAccent} placeholder="#2ea1ae" /></div>
-        <div><label class="field-label" for="th-rad">Border radius (px)</label><input id="th-rad" type="number" class="input" bind:value={draft.theme!.radius} placeholder="7" /></div>
-        <div><label class="field-label" for="th-sp">Spacing unit (px)</label><input id="th-sp" type="number" class="input" bind:value={draft.theme!.spacing} placeholder="16" /></div>
-        <div><label class="field-label" for="th-fs">Base font size (px)</label><input id="th-fs" type="number" class="input" bind:value={draft.theme!.fontSize} placeholder="14" /></div>
-        <div><label class="field-label" for="th-ff">Font family</label><input id="th-ff" class="input" bind:value={draft.theme!.fontFamily} placeholder="Plus Jakarta Sans" /></div>
-      </div>
-    </div>
-
-  {:else if tab === 'hugo'}
-    <div class="card stack">
-      {#if !activeHugoPath}
-        <div class="muted small">No <code>hugo.toml</code> or config file detected.</div>
-        <div><button type="button" class="btn btn-primary" onclick={createHugoToml}>Create hugo.toml</button></div>
-      {:else}
-        <div class="spread">
-          <select class="select select-sm mono" style="max-width: 240px" bind:value={activeHugoPath}>
-            {#each hugoFiles as hf (hf)}<option value={hf}>{hf}</option>{/each}
-          </select>
-          <div class="row">
-            <div class="segmented">
-              <button type="button" class="seg-btn" class:active={hugoMode === 'gui'} onclick={() => (hugoMode = 'gui')}>GUI</button>
-              <button type="button" class="seg-btn" class:active={hugoMode === 'raw'} onclick={() => (hugoMode = 'raw')}>Raw</button>
-            </div>
-            <button type="button" class="btn btn-primary btn-sm" onclick={saveHugo}>Save {activeHugoPath}</button>
-          </div>
-        </div>
-        {#if hugoMode === 'raw'}
-          <textarea class="textarea textarea-mono" style="min-height: 46vh" bind:value={hugoText}></textarea>
-        {:else if hugoParsed?.error}
-          <div style="color: var(--danger)">{hugoParsed.error}</div>
-        {:else if hugoParsed}
-          <DataTree value={hugoParsed.value} onchange={(v) => (hugoText = stringifyDataFile(v, hugoFormat))} />
-        {/if}
-      {/if}
     </div>
 
   {:else}

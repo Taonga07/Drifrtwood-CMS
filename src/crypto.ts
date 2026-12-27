@@ -2,7 +2,7 @@
 // Never stores plaintext tokens in localStorage, never logs tokens, and never includes them in error messages.
 
 const STORAGE_KEY = 'dw.pat.enc'
-const SESSION_KEY = 'dw.pat.mem'
+const ACCOUNT_KEY = 'dw.account'
 const PBKDF2_ITERS = 310_000
 
 interface EncryptedBlob {
@@ -12,7 +12,17 @@ interface EncryptedBlob {
   salt: string
 }
 
+interface StoredAccount {
+  v: 1
+  username: string
+  salt: string
+  hash: string
+}
+
+// Held strictly in JS memory — never persisted to localStorage or sessionStorage.
 let memoryToken = ''
+let memoryUser = ''
+let memoryPass = ''
 
 const toB64 = (buf: ArrayBuffer | Uint8Array): string => {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
@@ -29,6 +39,24 @@ const fromB64 = (b64: string): Uint8Array<ArrayBuffer> => {
   return out
 }
 
+function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i]
+  return diff === 0
+}
+
+async function deriveHash(password: string, salt: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const enc = new TextEncoder()
+  const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: PBKDF2_ITERS, hash: 'SHA-256' },
+    base,
+    256,
+  )
+  return new Uint8Array(bits)
+}
+
 async function deriveKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   const enc = new TextEncoder()
   const base = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey'])
@@ -41,16 +69,107 @@ async function deriveKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): Pro
   )
 }
 
-export function getToken(): string {
-  if (memoryToken) return memoryToken
+function readAccount(): StoredAccount | null {
   try {
-    const s = sessionStorage.getItem(SESSION_KEY)
-    if (s) {
-      memoryToken = s
-      return memoryToken
+    const raw = localStorage.getItem(ACCOUNT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (
+      parsed &&
+      parsed.v === 1 &&
+      typeof parsed.username === 'string' &&
+      typeof parsed.salt === 'string' &&
+      typeof parsed.hash === 'string'
+    ) {
+      return parsed as StoredAccount
     }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function hasAccount(): boolean {
+  return !!readAccount()
+}
+
+export function getStoredUsername(): string | null {
+  return readAccount()?.username || null
+}
+
+export function getSessionUser(): string | null {
+  return memoryUser || null
+}
+
+export function getSessionPassword(): string {
+  return memoryPass
+}
+
+export async function createLocalAccount(username: string, password: string): Promise<string> {
+  const cleanUser = username.trim()
+  if (!cleanUser) throw new Error('Enter a username.')
+  if (cleanUser.length > 64) throw new Error('Username must be 64 characters or fewer.')
+  if (!password || password.length < 6) {
+    throw new Error('Password must be at least 6 characters.')
+  }
+  const salt = new Uint8Array(new ArrayBuffer(16))
+  crypto.getRandomValues(salt)
+  const hash = await deriveHash(password, salt)
+  const payload: StoredAccount = {
+    v: 1,
+    username: cleanUser,
+    salt: toB64(salt),
+    hash: toB64(hash),
+  }
+  localStorage.setItem(ACCOUNT_KEY, JSON.stringify(payload))
+  memoryUser = cleanUser
+  memoryPass = password
+  return cleanUser
+}
+
+export async function verifyLocalAccount(username: string, password: string): Promise<{ username: string; unlockedGitHub: boolean }> {
+  const stored = readAccount()
+  if (!stored) throw new Error('No local account found. Create one first.')
+  const cleanUser = username.trim()
+  if (!cleanUser || !password) throw new Error('Enter your username and password.')
+  const userMatches = cleanUser.toLowerCase() === stored.username.toLowerCase()
+  const derived = await deriveHash(password, fromB64(stored.salt))
+  const expected = fromB64(stored.hash)
+  const passMatches = timingSafeEqual(derived, expected)
+  if (!userMatches || !passMatches) {
+    throw new Error('Incorrect username or password.')
+  }
+  memoryUser = stored.username
+  memoryPass = password
+  let unlockedGitHub = false
+  if (hasStoredEncryptedToken()) {
+    try {
+      await unlockToken(password)
+      unlockedGitHub = true
+    } catch {
+      // Encrypted token may have been saved with a different legacy passphrase.
+    }
+  }
+  return { username: stored.username, unlockedGitHub }
+}
+
+export function lockUserSession() {
+  memoryUser = ''
+  memoryPass = ''
+  lockToken()
+}
+
+export function resetLocalAccount() {
+  memoryUser = ''
+  memoryPass = ''
+  clearToken()
+  try {
+    localStorage.removeItem(ACCOUNT_KEY)
   } catch {}
-  return ''
+}
+
+export function getToken(): string {
+  return memoryToken
 }
 
 export function hasStoredEncryptedToken(): boolean {
@@ -63,10 +182,6 @@ export function hasStoredEncryptedToken(): boolean {
 
 export function setSessionToken(token: string) {
   memoryToken = token.trim()
-  try {
-    if (memoryToken) sessionStorage.setItem(SESSION_KEY, memoryToken)
-    else sessionStorage.removeItem(SESSION_KEY)
-  } catch {}
 }
 
 export async function rememberEncryptedToken(token: string, passphrase: string): Promise<void> {
@@ -75,11 +190,9 @@ export async function rememberEncryptedToken(token: string, passphrase: string):
   if (!passphrase || passphrase.length < 6) {
     throw new Error('Passphrase must be at least 6 characters.')
   }
-  const saltBuf = new ArrayBuffer(16)
-  const salt = new Uint8Array(saltBuf)
+  const salt = new Uint8Array(new ArrayBuffer(16))
   crypto.getRandomValues(salt)
-  const ivBuf = new ArrayBuffer(12)
-  const iv = new Uint8Array(ivBuf)
+  const iv = new Uint8Array(new ArrayBuffer(12))
   crypto.getRandomValues(iv)
   const key = await deriveKey(passphrase, salt)
   const ciphertext = await crypto.subtle.encrypt(
@@ -107,7 +220,7 @@ export async function unlockToken(passphrase: string): Promise<string> {
   try {
     parsed = JSON.parse(raw)
   } catch {
-    throw new Error('Saved token data is corrupted. Please sign out and sign in again.')
+    throw new Error('Saved token data is corrupted. Please disconnect and reconnect GitHub.')
   }
   try {
     const key = await deriveKey(passphrase, fromB64(parsed.salt))
@@ -125,15 +238,12 @@ export async function unlockToken(passphrase: string): Promise<string> {
   }
 }
 
-// Lock wipes the decrypted token from memory/session without removing the encrypted blob
+// Lock wipes the decrypted token from memory without removing the encrypted blob
 export function lockToken() {
   memoryToken = ''
-  try {
-    sessionStorage.removeItem(SESSION_KEY)
-  } catch {}
 }
 
-// Sign out wipes both memory/session and any stored encrypted blob
+// Disconnect wipes both memory and any stored encrypted GitHub token
 export function clearToken() {
   lockToken()
   try {

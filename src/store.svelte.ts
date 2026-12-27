@@ -1,16 +1,26 @@
 // Minimal Svelte 5 Runes application store — single source of truth without external state libraries.
 import {
   clearToken,
+  createLocalAccount,
+  getSessionPassword,
+  getSessionUser,
+  getStoredUsername,
   getToken,
+  hasAccount,
   hasStoredEncryptedToken,
-  lockToken,
+  lockUserSession,
   rememberEncryptedToken,
+  resetLocalAccount,
   setSessionToken,
   unlockToken,
+  verifyLocalAccount,
 } from './crypto'
 import {
+  HUGO_CONFIG_FILES,
   SCHEMA_PATH,
+  clone,
   detectDataFormat,
+  extractHugoBaseUrl,
   isSafePath,
   joinFrontmatter,
   slugify,
@@ -78,6 +88,9 @@ export const app = $state({
   toasts: [] as Toast[],
   tokenUnlocked: !!getToken(),
   hasEncryptedToken: hasStoredEncryptedToken(),
+  signedInUser: getSessionUser(),
+  hasLocalAccount: hasAccount(),
+  storedUsername: getStoredUsername() || '',
   needsReconnect: false,
 })
 
@@ -91,6 +104,16 @@ export function notify(text: string, kind: Toast['kind'] = 'info') {
 
 export function getActiveSite(): SiteConfig | undefined {
   return app.sites.find((s) => s.id === app.activeSiteId) || app.sites[0]
+}
+
+export function getEffectiveSiteUrl(site?: SiteConfig): string | undefined {
+  const target = site ?? getActiveSite()
+  if (!target) return undefined
+  if (target.url) return target.url
+  if (app.repo && app.repo.site.id === target.id && app.repo.hugoBaseUrl) {
+    return app.repo.hugoBaseUrl
+  }
+  return undefined
 }
 
 function bucketKey(): string {
@@ -178,6 +201,50 @@ export function setDark(v: boolean) {
 }
 
 // --- Auth & Token Management ---
+export async function createAccount(username: string, password: string) {
+  const user = await createLocalAccount(username, password)
+  app.signedInUser = user
+  app.hasLocalAccount = true
+  app.storedUsername = user
+  notify(`Welcome, ${user}.`, 'ok')
+}
+
+export async function signInAccount(username: string, password: string) {
+  const res = await verifyLocalAccount(username, password)
+  app.signedInUser = res.username
+  app.storedUsername = res.username
+  app.tokenUnlocked = !!getToken()
+  notify(
+    res.unlockedGitHub ? `Signed in as ${res.username} (GitHub unlocked).` : `Signed in as ${res.username}.`,
+    'ok',
+  )
+}
+
+export function resetAccount() {
+  resetLocalAccount()
+  app.signedInUser = null
+  app.hasLocalAccount = false
+  app.storedUsername = ''
+  app.tokenUnlocked = false
+  app.hasEncryptedToken = false
+  app.repo = null
+  app.bucket = { drafts: {}, staged: [] }
+  app.metaCache = {}
+  activeAdapter = null
+  notify('Local account cleared.', 'ok')
+}
+
+export async function connectGitHubToken(token: string) {
+  const pass = getSessionPassword()
+  if (pass) {
+    await rememberEncryptedToken(token, pass)
+    app.hasEncryptedToken = true
+  } else {
+    setSessionToken(token)
+  }
+  app.tokenUnlocked = !!getToken()
+}
+
 export function signInSession(token: string) {
   setSessionToken(token)
   app.tokenUnlocked = !!getToken()
@@ -198,10 +265,16 @@ export async function unlockSavedToken(passphrase: string) {
 }
 
 export function lockSession() {
-  lockToken()
+  lockUserSession()
+  app.signedInUser = null
   app.tokenUnlocked = false
-  if (getActiveSite()?.mode === 'github') app.repo = null
-  notify('Session locked. Token cleared from memory.', 'ok')
+  app.quickOpen = false
+  app.sidebarOpen = false
+  app.repo = null
+  app.bucket = { drafts: {}, staged: [] }
+  app.metaCache = {}
+  activeAdapter = null
+  notify('Session locked.', 'ok')
 }
 
 export function signOut() {
@@ -209,12 +282,30 @@ export function signOut() {
   app.tokenUnlocked = false
   app.hasEncryptedToken = false
   if (getActiveSite()?.mode === 'github') app.repo = null
-  notify('Signed out and cleared stored token.', 'ok')
+  notify('Disconnected GitHub token.', 'ok')
 }
 
 // --- Sites & Connection ---
 export function saveSite(site: SiteConfig) {
   app.sites = [...app.sites.filter((s) => s.id !== site.id), site]
+  lsSet('sites', app.sites)
+  app.activeSiteId = site.id
+  lsSet('activeSite', site.id)
+  if (app.repo && app.repo.site.id === site.id) {
+    app.repo.site = site
+  }
+}
+
+export function replaceSite(oldId: string, site: SiteConfig) {
+  const idx = app.sites.findIndex((s) => s.id === oldId)
+  const rest = app.sites.filter((s) => s.id !== oldId && s.id !== site.id)
+  if (idx >= 0) {
+    const next = [...rest]
+    next.splice(Math.min(idx, next.length), 0, site)
+    app.sites = next
+  } else {
+    app.sites = [...rest, site]
+  }
   lsSet('sites', app.sites)
   app.activeSiteId = site.id
   lsSet('activeSite', site.id)
@@ -230,7 +321,16 @@ export async function removeSite(id: string) {
     app.activeSiteId = next?.id || ''
     lsSet('activeSite', app.activeSiteId)
     app.repo = null
-    if (next) await loadSite(next)
+    app.bucket = { drafts: {}, staged: [] }
+    app.metaCache = {}
+    app.needsReconnect = false
+    activeAdapter = null
+    if (next) {
+      await loadSite(next)
+      go('dash')
+    } else {
+      go('sites')
+    }
   }
   notify('Site removed.', 'ok')
 }
@@ -331,6 +431,27 @@ export async function loadSite(site = getActiveSite(), branch?: string, at?: str
     )
     if (req !== loadReqId) return
 
+    const hugoConfigPath = HUGO_CONFIG_FILES.find((p) => p in tree.files)
+    let hugoBaseUrl: string | undefined
+    const loadedBucket = loadBucket(`${site.id}::${tree.branch}`)
+    const effectiveCfgPath =
+      HUGO_CONFIG_FILES.find((p) => {
+        const d = !at ? loadedBucket.drafts[p] : undefined
+        if (d) return d.kind !== 'delete'
+        return p in tree.files
+      }) || hugoConfigPath
+    if (effectiveCfgPath) {
+      try {
+        const d = !at ? loadedBucket.drafts[effectiveCfgPath] : undefined
+        const raw =
+          d && d.kind !== 'delete' && d.content !== undefined
+            ? d.content
+            : await activeAdapter.readFile(effectiveCfgPath, tree.files[effectiveCfgPath])
+        hugoBaseUrl = extractHugoBaseUrl(raw, effectiveCfgPath) || undefined
+      } catch {}
+    }
+    if (req !== loadReqId) return
+
     app.branch = tree.branch
     app.at = at
     app.repo = {
@@ -345,8 +466,10 @@ export async function loadSite(site = getActiveSite(), branch?: string, at?: str
       hasGit: tree.hasGit,
       readonly: tree.readonly,
       schema,
+      hugoBaseUrl,
+      hugoConfigPath: effectiveCfgPath,
     }
-    app.bucket = loadBucket(`${site.id}::${tree.branch}`)
+    app.bucket = loadedBucket
     app.metaCache = {}
 
     if (toast) {
@@ -363,7 +486,14 @@ export async function loadSite(site = getActiveSite(), branch?: string, at?: str
       }
     }
   } catch (e: any) {
-    if (req === loadReqId) notify(e?.message || 'Failed to load site.', 'err')
+    if (req === loadReqId) {
+      if (app.repo && app.repo.site.id !== site.id) {
+        app.repo = null
+        app.bucket = { drafts: {}, staged: [] }
+        app.metaCache = {}
+      }
+      notify(e?.message || 'Failed to load site.', 'err')
+    }
   } finally {
     if (req === loadReqId) {
       app.loading = false
@@ -430,6 +560,12 @@ export function saveDraft(path: string, content: string, base64 = false) {
   })
   if (path.endsWith('.md') && !base64) {
     app.metaCache[path] = splitFrontmatter(content, getEffectiveSchema().defaultFormat).meta
+  } else if (!base64 && HUGO_CONFIG_FILES.includes(path)) {
+    const inferred = extractHugoBaseUrl(content, path)
+    if (app.repo) {
+      app.repo.hugoConfigPath = path
+      app.repo.hugoBaseUrl = inferred || undefined
+    }
   }
 }
 
@@ -542,6 +678,26 @@ export function revertPaths(paths: string[]) {
   }
   app.bucket.staged = app.bucket.staged.filter((p) => !paths.includes(p))
   persistBucket()
+  if (app.repo && paths.some((p) => HUGO_CONFIG_FILES.includes(p))) {
+    const repo = app.repo
+    const cfgPath = HUGO_CONFIG_FILES.find((p) => {
+      const d = app.bucket.drafts[p]
+      if (d) return d.kind !== 'delete'
+      return p in repo.files
+    })
+    if (!cfgPath) {
+      repo.hugoConfigPath = undefined
+      repo.hugoBaseUrl = undefined
+    } else {
+      void readText(cfgPath)
+        .then((raw) => {
+          if (app.repo !== repo) return
+          repo.hugoConfigPath = cfgPath
+          repo.hugoBaseUrl = extractHugoBaseUrl(raw, cfgPath) || undefined
+        })
+        .catch(() => {})
+    }
+  }
   notify(`Reverted ${paths.length} file(s)`, 'ok')
 }
 
@@ -577,11 +733,11 @@ export async function saveSchemaChanges(next: CmsConfig) {
 }
 
 export async function saveFilterAsCollection(label: string, rules: FilterRule[], logic: 'AND' | 'OR') {
-  const schema = structuredClone(getEffectiveSchema())
+  const schema = clone(getEffectiveSchema())
   const id = slugify(label)
   const existing = schema.collections.find((c) => c.id === id)
   if (existing) {
-    existing.filters = structuredClone(rules)
+    existing.filters = clone(rules)
     existing.filterLogic = logic
   } else {
     schema.collections.push({
@@ -589,7 +745,7 @@ export async function saveFilterAsCollection(label: string, rules: FilterRule[],
       label,
       pathPrefix: schema.contentPath,
       visible: true,
-      filters: structuredClone(rules),
+      filters: clone(rules),
       filterLogic: logic,
       fields: [],
     })

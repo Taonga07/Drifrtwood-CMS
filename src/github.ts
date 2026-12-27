@@ -1,6 +1,6 @@
 import { getToken } from './crypto'
 import { isSafePath } from './frontmatter'
-import type { BranchInfo, CommitInfo, DraftEntry, RepoAdapter } from './types'
+import type { BranchInfo, CommitInfo, DraftEntry, GitHubRepoInfo, RepoAdapter } from './types'
 
 const blobCache = new Map<string, string>()
 
@@ -17,32 +17,91 @@ async function queued<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+function encodeRefPath(ref: string): string {
+  return ref.split('/').map(encodeURIComponent).join('/')
+}
+
+async function ghFetch<T = any>(
+  url: string,
+  body?: unknown,
+  method = body ? 'POST' : 'GET',
+): Promise<{ data: T; link: string | null }> {
+  const token = getToken()
+  if (!token) throw new Error('GitHub token is locked or missing. Unlock to continue.')
+  const res = await fetch(url, {
+    method,
+    cache: 'no-store',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) {
+    let msg = res.statusText || 'Request failed'
+    try {
+      const json = await res.json()
+      if (json?.message) msg = String(json.message)
+    } catch {}
+    // Never leak tokens into error text
+    msg = msg.replace(token, '[redacted]')
+    throw new Error(`GitHub ${res.status}: ${msg}`)
+  }
+  const data = (await res.json()) as T
+  return { data, link: res.headers.get('link') }
+}
+
+function parseNextLink(link: string | null): string | null {
+  if (!link) return null
+  const match = link.match(/<([^>]+)>;\s*rel="next"/)
+  const next = match?.[1] || null
+  // Never forward bearer token outside GitHub API
+  if (next && !next.startsWith('https://api.github.com/')) return null
+  return next
+}
+
+export async function listAccessibleRepos(maxPages = 5): Promise<GitHubRepoInfo[]> {
+  const seen = new Set<number>()
+  const out: GitHubRepoInfo[] = []
+  let url: string | null =
+    'https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member'
+
+  for (let page = 0; page < maxPages && url; page++) {
+    const { data, link } = await ghFetch<any[]>(url)
+    for (const r of data) {
+      if (!r || typeof r.id !== 'number' || !r.full_name || seen.has(r.id)) continue
+      seen.add(r.id)
+      out.push({
+        id: r.id,
+        full_name: r.full_name,
+        name: r.name || r.full_name.split('/')[1] || r.full_name,
+        owner: r.owner?.login || r.full_name.split('/')[0] || '',
+        private: !!r.private,
+        default_branch: r.default_branch || 'main',
+        description: r.description ?? null,
+        homepage: r.homepage ?? null,
+        updated_at: r.updated_at ?? null,
+        permissions: r.permissions
+          ? {
+              admin: !!r.permissions.admin,
+              push: !!r.permissions.push,
+              pull: !!r.permissions.pull,
+            }
+          : undefined,
+      })
+    }
+    url = parseNextLink(link)
+  }
+
+  return out
+}
+
 export function createGitHubAdapter(repo: string, initialBranch?: string): RepoAdapter {
   let currentBranch = initialBranch || ''
 
   async function api<T = any>(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {
-    const token = getToken()
-    if (!token) throw new Error('GitHub token is locked or missing. Unlock to continue.')
-    const res = await fetch(`https://api.github.com/repos/${repo}${path}`, {
-      method,
-      cache: 'no-store',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    })
-    if (!res.ok) {
-      let msg = res.statusText || 'Request failed'
-      try {
-        const json = await res.json()
-        if (json?.message) msg = String(json.message)
-      } catch {}
-      // Never leak tokens into error text
-      msg = msg.replace(token, '[redacted]')
-      throw new Error(`GitHub ${res.status}: ${msg}`)
-    }
-    return res.json()
+    const { data } = await ghFetch<T>(`https://api.github.com/repos/${repo}${path}`, body, method)
+    return data
   }
 
   return {
@@ -54,7 +113,7 @@ export function createGitHubAdapter(repo: string, initialBranch?: string): RepoA
       if (blobCache.has(cacheKey)) return blobCache.get(cacheKey)!
       const { content } = await queued(() => api<{ content: string }>('/git/blobs/' + encodeURIComponent(sha)))
       const text = new TextDecoder().decode(
-        Uint8Array.from(atob(content.replace(/\n/g, '')), (c) => c.charCodeAt(0)),
+        Uint8Array.from(atob((content || '').replace(/\n/g, '')), (c) => c.charCodeAt(0)),
       )
       blobCache.set(cacheKey, text)
       return text
@@ -69,29 +128,49 @@ export function createGitHubAdapter(repo: string, initialBranch?: string): RepoA
     },
 
     async history(branch: string): Promise<CommitInfo[]> {
-      const commits = await api<any[]>(`/commits?per_page=20&sha=${encodeURIComponent(branch)}`)
-      return commits.map((c) => ({
-        sha: c.sha,
-        message: c.commit?.message || '',
-        author: c.commit?.author?.name,
-        date: c.commit?.author?.date,
-      }))
+      try {
+        const commits = await api<any[]>(`/commits?per_page=20&sha=${encodeURIComponent(branch)}`)
+        return commits.map((c) => ({
+          sha: c.sha,
+          message: c.commit?.message || '',
+          author: c.commit?.author?.name,
+          date: c.commit?.author?.date,
+        }))
+      } catch (e: any) {
+        if (/GitHub 409/i.test(e?.message || '')) return []
+        throw e
+      }
     },
 
     async listTree(branch?: string, at?: string) {
       const rawBranches = await api<any[]>('/branches?per_page=100')
       const branches: BranchInfo[] = rawBranches.map((b) => ({ name: b.name, sha: b.commit?.sha }))
+      if (!branches.length) {
+        throw new Error('This repository is empty (no commits yet). Push an initial commit on GitHub before opening it.')
+      }
       if (!branch || !branches.some((b) => b.name === branch)) {
         const info = await api<{ default_branch: string }>('')
-        branch = info.default_branch
+        branch = branches.some((b) => b.name === info.default_branch)
+          ? info.default_branch
+          : branches[0].name
       }
       currentBranch = branch
-      const [commits, treeRes] = await Promise.all([
-        this.history(branch),
-        api<{ tree: { path: string; type: string; sha: string; size?: number }[] }>(
-          `/git/trees/${encodeURIComponent(at || branch)}?recursive=1`,
-        ),
-      ])
+      const refTarget = at || branch
+      let treeRes: { tree: { path: string; type: string; sha: string; size?: number }[] }
+      let commits: CommitInfo[]
+      try {
+        ;[commits, treeRes] = await Promise.all([
+          this.history(branch),
+          api<{ tree: { path: string; type: string; sha: string; size?: number }[] }>(
+            `/git/trees/${encodeRefPath(refTarget)}?recursive=1`,
+          ),
+        ])
+      } catch (e: any) {
+        if (/GitHub 409/i.test(e?.message || '')) {
+          throw new Error('This repository is empty (no commits yet). Push an initial commit on GitHub before opening it.')
+        }
+        throw e
+      }
       const files: Record<string, string> = {}
       const sizes: Record<string, number> = {}
       for (const f of treeRes.tree) {
@@ -105,9 +184,8 @@ export function createGitHubAdapter(repo: string, initialBranch?: string): RepoA
 
     async commit(drafts: Record<string, DraftEntry>, staged: string[], message: string): Promise<string> {
       if (!currentBranch) throw new Error('No active branch selected.')
-      const { object } = await api<{ object: { sha: string } }>(
-        `/git/ref/heads/${encodeURIComponent(currentBranch)}`,
-      )
+      const refPath = encodeRefPath(currentBranch)
+      const { object } = await api<{ object: { sha: string } }>(`/git/ref/heads/${refPath}`)
       const parent = await api<{ tree: { sha: string } }>(`/git/commits/${object.sha}`)
 
       const treeEntries: any[] = []
@@ -140,7 +218,7 @@ export function createGitHubAdapter(repo: string, initialBranch?: string): RepoA
         tree: tree.sha,
         parents: [object.sha],
       })
-      await api(`/git/refs/heads/${encodeURIComponent(currentBranch)}`, { sha: next.sha }, 'PATCH')
+      await api(`/git/refs/heads/${refPath}`, { sha: next.sha }, 'PATCH')
       return next.sha
     },
   }
