@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import { Button, Dropdown, Space } from 'antd'
+import { Button, Dropdown } from 'antd'
 import {
   $createParagraphNode,
   $getNearestNodeFromDOMNode,
@@ -27,7 +27,6 @@ import { CodeNode } from '@lexical/code'
 import { BlockNode, Schemas } from './Shortcode'
 import { create, parse, print } from './shortcodes'
 
-// shortcodes, tables, rules and HTML are swapped for placeholders, then become BlockNodes
 function transformers(blocks) {
   return [
     {
@@ -69,6 +68,22 @@ const STARTERS = {
   Divider: '---',
 }
 
+const PlusIcon = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+    <path d="M8 3v10M3 8h10" />
+  </svg>
+)
+const GripIcon = () => (
+  <svg width="12" height="14" viewBox="0 0 12 16" fill="currentColor">
+    <circle cx="3.5" cy="3.5" r="1.2" />
+    <circle cx="8.5" cy="3.5" r="1.2" />
+    <circle cx="3.5" cy="8" r="1.2" />
+    <circle cx="8.5" cy="8" r="1.2" />
+    <circle cx="3.5" cy="12.5" r="1.2" />
+    <circle cx="8.5" cy="12.5" r="1.2" />
+  </svg>
+)
+
 function Blocks({ anchor, data }) {
   const [editor] = useLexicalComposerContext()
   const schemas = useContext(Schemas)
@@ -77,12 +92,10 @@ function Blocks({ anchor, data }) {
     target = useRef(null)
   const items = [
     ...Object.keys(STARTERS).map((key) => ({ key, label: key })),
-    {
-      type: 'group',
-      label: 'Shortcodes',
-      children: Object.keys(schemas).map((n) => ({ key: 's:' + n, label: n })),
-    },
-    { type: 'group', label: 'Data', children: data.map((n) => ({ key: 'd:' + n, label: n })) },
+    ...(Object.keys(schemas).length
+      ? [{ type: 'group', label: 'Shortcodes', children: Object.keys(schemas).map((n) => ({ key: 's:' + n, label: n })) }]
+      : []),
+    ...(data.length ? [{ type: 'group', label: 'Data', children: data.map((n) => ({ key: 'd:' + n, label: n })) }] : []),
   ]
   const add = ({ key }) =>
     editor.update(() => {
@@ -112,17 +125,26 @@ function Blocks({ anchor, data }) {
       menuComponent={
         <div ref={menu} className="grip">
           <Dropdown trigger={['click']} menu={{ items, onClick: add }}>
-            <Button type="text" size="small">
-              ＋
+            <Button type="text" size="small" aria-label="Insert block">
+              <PlusIcon />
             </Button>
           </Dropdown>
-          ⠿
+          <span style={{ display: 'inline-flex', padding: '0 2px' }}>
+            <GripIcon />
+          </span>
         </div>
       }
       targetLineComponent={<div ref={line} className="line" />}
     />
   )
 }
+
+const FORMATS = [
+  ['bold', 'B'],
+  ['italic', 'I'],
+  ['strikethrough', 'S'],
+  ['code', '<>'],
+]
 
 function Toolbar() {
   const [editor] = useLexicalComposerContext()
@@ -134,18 +156,17 @@ function Toolbar() {
           const s = $getSelection()
           const show = $isRangeSelection(s) && !s.isCollapsed() && getSelection().rangeCount
           const r = show && getSelection().getRangeAt(0).getBoundingClientRect()
-          setAt(r && { left: r.left, top: r.top - 40 })
+          setAt(r && { left: Math.max(8, r.left), top: Math.max(8, r.top - 42) })
         }),
       ),
     [editor],
   )
-  const format = (f) => editor.dispatchCommand(FORMAT_TEXT_COMMAND, f)
   return (
     at && (
-      <Space.Compact className="tip" style={at} onMouseDown={(e) => e.preventDefault()}>
-        {['bold', 'italic', 'strikethrough', 'code'].map((f) => (
-          <Button key={f} onClick={() => format(f)}>
-            {f}
+      <div className="tip" style={at} onMouseDown={(e) => e.preventDefault()}>
+        {FORMATS.map(([f, label]) => (
+          <Button key={f} title={f} onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, f)}>
+            {label}
           </Button>
         ))}
         <Button
@@ -154,9 +175,9 @@ function Toolbar() {
             url && editor.dispatchCommand(TOGGLE_LINK_COMMAND, url)
           }}
         >
-          link
+          Link
         </Button>
-      </Space.Compact>
+      </div>
     )
   )
 }
@@ -198,9 +219,12 @@ export default function Editor({ markdown, readOnly, data, onChange }) {
       <MarkdownShortcutPlugin transformers={TRANSFORMERS} />
       <OnChangePlugin onChange={change} ignoreSelectionChange />
       {!readOnly && <Toolbar />}
-      <footer>
-        {words} words, {Math.ceil(words / 220)} min read{readOnly && ', read only'}
-      </footer>
+      <div className="editor-foot">
+        <span>{readOnly ? 'Read-only snapshot' : 'Autosaved locally'}</span>
+        <span>
+          {words} words · {Math.max(1, Math.ceil(words / 220))} min read
+        </span>
+      </div>
     </LexicalComposer>
   )
 }

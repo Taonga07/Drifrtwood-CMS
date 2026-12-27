@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Card, Form, Input, Select, Space, Switch, Tabs, message } from 'antd'
+import { App, Button, Form, Input, Select, Switch, Tabs } from 'antd'
 import { infer } from './infer'
 
 const TYPES = ['string', 'text', 'number', 'boolean', 'date', 'list', 'select'].map((value) => ({ value }))
@@ -10,15 +10,23 @@ const fromForm = ({ shortcodes = [], ...s }) => ({
   shortcodeSchemas: Object.fromEntries(shortcodes.filter((c) => c?.name).map(({ name, ...v }) => [name, v])),
 })
 
-function Rows({ name, addLabel, children }) {
+function Rows({ name, title, addLabel, children }) {
   return (
     <Form.List name={name}>
       {(rows, { add, remove }) => (
         <>
-          {rows.map((row) => (
-            <Card size="small" key={row.key} extra={<a onClick={() => remove(row.name)}>Remove</a>}>
+          {rows.map((row, idx) => (
+            <div className="schema-card" key={row.key}>
+              <div className="schema-card-head">
+                <span>
+                  {title} {idx + 1}
+                </span>
+                <button type="button" className="remove-link" onClick={() => remove(row.name)}>
+                  Remove
+                </button>
+              </div>
               {children(row.name)}
-            </Card>
+            </div>
           ))}
           <Button onClick={() => add({})}>{addLabel}</Button>
         </>
@@ -33,24 +41,38 @@ const Item = ({ name, label, children = <Input />, ...rest }) => (
   </Form.Item>
 )
 
-const Fields = ({ name }) => (
-  <Rows name={name} addLabel="Add field">
-    {(i) => (
-      <Space wrap>
-        <Item name={[i, 'key']} label="Key" />
-        <Item name={[i, 'label']} label="Label" />
-        <Item name={[i, 'type']} label="Type">
-          <Select options={TYPES} style={{ width: 110 }} />
-        </Item>
-        <Item name={[i, 'options']} label="Options (select)">
-          <Select mode="tags" style={{ minWidth: 160 }} />
-        </Item>
-      </Space>
-    )}
-  </Rows>
+const Fields = ({ name, label }) => (
+  <div className="nested-fields">
+    <div className="nested-label">{label}</div>
+    <Form.List name={name}>
+      {(rows, { add, remove }) => (
+        <>
+          {rows.map((row) => (
+            <div className="field-row" key={row.key}>
+              <Item name={[row.name, 'key']} label="Key" />
+              <Item name={[row.name, 'label']} label="Label" />
+              <Item name={[row.name, 'type']} label="Type">
+                <Select options={TYPES} />
+              </Item>
+              <Item name={[row.name, 'options']} label="Options">
+                <Select mode="tags" placeholder="For select" />
+              </Item>
+              <button type="button" className="remove-link" onClick={() => remove(row.name)}>
+                Remove
+              </button>
+            </div>
+          ))}
+          <Button size="small" onClick={() => add({ type: 'string' })} style={{ marginTop: 6 }}>
+            Add field
+          </Button>
+        </>
+      )}
+    </Form.List>
+  </div>
 )
 
 export default function SchemaEditor({ schema, files, read, onSave }) {
+  const { message } = App.useApp()
   const [form] = Form.useForm()
   const [busy, setBusy] = useState(false)
   const current = () => fromForm(form.getFieldsValue(true))
@@ -65,53 +87,63 @@ export default function SchemaEditor({ schema, files, read, onSave }) {
     setBusy(false)
   }
   const collections = (
-    <Rows name="collections" addLabel="Add collection">
+    <Rows name="collections" title="Collection" addLabel="Add collection">
       {(i) => (
         <>
-          <Space wrap>
+          <div className="row-grid">
             <Item name={[i, 'id']} label="ID" />
             <Item name={[i, 'label']} label="Label" />
             <Item name={[i, 'pathPrefix']} label="Folder" />
-            <Item name={[i, 'visible']} label="In sidebar" valuePropName="checked" initialValue={true}>
+            <Item name={[i, 'visible']} label="Show in sidebar" valuePropName="checked" initialValue={true}>
               <Switch />
             </Item>
-          </Space>
-          <Fields name={[i, 'fields']} />
+          </div>
+          <Fields name={[i, 'fields']} label="Frontmatter fields" />
         </>
       )}
     </Rows>
   )
   const shortcodes = (
-    <Rows name="shortcodes" addLabel="Add shortcode">
+    <Rows name="shortcodes" title="Shortcode" addLabel="Add shortcode">
       {(i) => (
         <>
-          <Space wrap>
+          <div className="row-grid">
             <Item name={[i, 'name']} label="Name" />
             <Item name={[i, 'selfClosing']} label="Self-closing" valuePropName="checked">
               <Switch />
             </Item>
-          </Space>
-          <Fields name={[i, 'params']} />
+          </div>
+          <Fields name={[i, 'params']} label="Parameters" />
         </>
       )}
     </Rows>
   )
   const widgets = (
-    <Rows name="dashboardWidgets" addLabel="Add widget">
+    <Rows name="dashboardWidgets" title="Widget" addLabel="Add widget">
       {(i) => (
-        <Space wrap>
+        <div className="row-grid">
           <Item name={[i, 'title']} label="Title" />
           <Item name={[i, 'collectionId']} label="Collection ID" />
-        </Space>
+        </div>
       )}
     </Rows>
   )
   return (
     <Form form={form} layout="vertical" initialValues={toForm(structuredClone(schema))}>
-      <Space>
-        <Button onClick={detect} loading={busy}>Infer from repo</Button>
-        <Button type="primary" onClick={() => onSave(current())}>Save</Button>
-      </Space>
+      <div className="page-head">
+        <div>
+          <h1>Schemas</h1>
+          <p className="page-sub">Configure collections, shortcode fields, and dashboard cards</p>
+        </div>
+        <div className="toolbar-row">
+          <Button onClick={detect} loading={busy}>
+            Infer from repo
+          </Button>
+          <Button type="primary" onClick={() => onSave(current())}>
+            Save
+          </Button>
+        </div>
+      </div>
       <Tabs
         items={[
           { key: 'c', label: 'Collections', children: collections },

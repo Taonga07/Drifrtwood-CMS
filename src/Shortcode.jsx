@@ -2,7 +2,6 @@ import { createContext, useContext, useState } from 'react'
 import {
   Breadcrumb,
   Button,
-  Card,
   Drawer,
   Dropdown,
   Form,
@@ -22,16 +21,16 @@ export function Field({ field, ...props }) {
   if (field.type === 'boolean') return <Switch {...props} checked={String(props.value) === 'true'} />
   if (field.type === 'select')
     return <Select {...props} options={field.options?.map((value) => ({ value }))} />
-  if (field.type === 'number') return <InputNumber {...props} />
+  if (field.type === 'number') return <InputNumber {...props} style={{ width: '100%' }} />
   if (field.type === 'list') return <Select mode="tags" {...props} />
-  return field.type === 'text' ? <Input.TextArea autoSize {...props} /> : <Input {...props} />
+  return field.type === 'text' ? <Input.TextArea autoSize={{ minRows: 2 }} {...props} /> : <Input {...props} />
 }
 
 function Block({ source, nodeKey }) {
   const [editor] = useLexicalComposerContext()
   const schemas = useContext(Schemas)
   const [root] = useState(() => ({ kids: parse(source) }))
-  const [trail, setTrail] = useState(null) // path of nested nodes while the drawer is open
+  const [trail, setTrail] = useState(null)
   const [, redraw] = useState(0)
   const top = root.kids[0]
   const save = () => {
@@ -40,10 +39,10 @@ function Block({ source, nodeKey }) {
       $getNodeByKey(nodeKey).getWritable().source = print(root.kids[0])
     })
   }
-  // tables, rules and HTML have no visual form, so edit them as text
   if (typeof top === 'string')
     return (
       <Input.TextArea
+        className="block-raw"
         autoSize
         defaultValue={source}
         readOnly={!editor.isEditable()}
@@ -64,16 +63,21 @@ function Block({ source, nodeKey }) {
           .map((key) => ({ key })),
       ]
     : []
+  const summary = Object.entries(params(top))
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(' · ')
 
   return (
-    <Card
-      size="small"
-      title={top.name}
-      extra={editor.isEditable() && <Button onClick={() => setTrail([top])}>Edit</Button>}
-    >
-      {Object.entries(params(top))
-        .map(([k, v]) => `${k}: ${v}`)
-        .join(', ')}
+    <div className="block-card">
+      <div style={{ minWidth: 0 }}>
+        <div className="block-name">{top.name}</div>
+        {summary && <div className="block-meta">{summary}</div>}
+      </div>
+      {editor.isEditable() && (
+        <Button size="small" onClick={() => setTrail([top])}>
+          Edit
+        </Button>
+      )}
       <Drawer
         open={!!trail}
         onClose={() => setTrail(null)}
@@ -105,21 +109,25 @@ function Block({ source, nodeKey }) {
               ))}
             </Form>
             {node.close && (
-              <>
+              <div className="nested-fields">
+                <div className="nested-label">Contents</div>
                 <List
                   size="small"
                   dataSource={node.kids}
                   renderItem={(kid, i) => (
                     <List.Item
+                      style={{ paddingInline: 0 }}
                       actions={[
-                        <a
+                        <button
+                          type="button"
+                          className="remove-link"
                           onClick={() => {
                             node.kids.splice(i, 1)
                             save()
                           }}
                         >
                           Remove
-                        </a>,
+                        </button>,
                       ]}
                     >
                       {typeof kid === 'string' ? (
@@ -132,7 +140,7 @@ function Block({ source, nodeKey }) {
                           }}
                         />
                       ) : (
-                        <Button type="link" onClick={() => setTrail([...trail, kid])}>
+                        <Button type="link" style={{ padding: 0 }} onClick={() => setTrail([...trail, kid])}>
                           {kid.name}
                         </Button>
                       )}
@@ -151,14 +159,14 @@ function Block({ source, nodeKey }) {
                     },
                   }}
                 >
-                  <Button>Add inside</Button>
+                  <Button style={{ marginTop: 12 }}>Add inside</Button>
                 </Dropdown>
-              </>
+              </div>
             )}
           </>
         )}
       </Drawer>
-    </Card>
+    </div>
   )
 }
 
