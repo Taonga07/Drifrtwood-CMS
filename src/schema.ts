@@ -16,7 +16,8 @@ const SECTION = /^layouts\/([^_/][^/]*)\/(single|list)\.html$/
 const TEMPLATE = /^layouts\/(?!_?shortcodes\/).+\.html$/
 
 export const isLayout = (path: string) => SHORTCODE.test(path) || TEMPLATE.test(path)
-export const isTemplateLayout = (path: string) => TEMPLATE.test(path)
+export const isAnyTemplate = (path: string) =>
+  TEMPLATE.test(path) || /^themes\/[^/]+\/layouts\/(?!_?shortcodes\/).+\.html$/.test(path)
 
 function readHeader(text: string): Record<string, any> | null {
   try {
@@ -32,7 +33,7 @@ function readHeader(text: string): Record<string, any> | null {
 }
 
 function writeHeader(text: string, data: object): string {
-  return `{{- /*\n---\n${yaml.dump(data).trim()}\n---\n*/ -}}\n` + text.replace(HEADER, '')
+  return `{{- /*\n---\n${yaml.dump(data, { skipInvalid: true, lineWidth: -1 }).trim()}\n---\n*/ -}}\n` + text.replace(HEADER, '')
 }
 
 export function applyLayouts(schema: CmsConfig, texts: Record<string, string>): CmsConfig {

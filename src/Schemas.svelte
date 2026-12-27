@@ -3,7 +3,7 @@
   import SchemaFieldList from './SchemaFieldList.svelte'
   import { clone } from './frontmatter'
   import { inferSchemas } from './infer'
-  import { isTemplateLayout } from './schema'
+  import { isAnyTemplate } from './schema'
   import { allPaths, app, getEffectiveSchema, go, notify, readText, saveSchemaChanges } from './store.svelte'
   import type { CmsConfig, FieldSchema, NavDisplayMode } from './types'
 
@@ -28,7 +28,7 @@
       return p.startsWith(prefix) && /\.(ya?ml|toml|json)$/i.test(p)
     }),
   )
-  let discoveredTemplates = $derived(paths.filter(isTemplateLayout))
+  let discoveredTemplates = $derived(paths.filter(isAnyTemplate))
 
   function addField(list: FieldSchema[]) {
     list.push({ key: '', label: '', type: 'string', display: 'list' })
@@ -74,7 +74,11 @@
   async function runInfer() {
     inferring = true
     try {
-      const next = await inferSchemas(app.repo!.files, clone(draft), (p) => readText(p))
+      const fileMap: Record<string, string> = { ...(app.repo?.files || {}) }
+      for (const p of allPaths()) {
+        if (!(p in fileMap)) fileMap[p] = ''
+      }
+      const next = await inferSchemas(fileMap, clone(draft), (p) => readText(p))
       draft = next
       notify(
         `Inferred ${Object.keys(next.dataSchemas || {}).length} data schemas, ${Object.keys(next.templateSchemas || {}).length} templates, and ${Object.keys(next.shortcodeSchemas).length} shortcodes.`,
@@ -112,9 +116,9 @@
 
   <div class="tabs">
     {#each [
-      ['data', 'Data files', 'files'],
-      ['templates', 'Templates', 'layout'],
-      ['shortcodes', 'Shortcodes', 'code'],
+      ['data', `Data files (${dataEntries.length})`, 'files'],
+      ['templates', `Templates (${templateEntries.length})`, 'layout'],
+      ['shortcodes', `Shortcodes (${scEntries.length})`, 'code'],
     ] as [id, lbl, ic] (id)}
       <button
         type="button"

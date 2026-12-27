@@ -12,7 +12,8 @@ function inferFieldsFromObjects(objects: Record<string, any>[], depth: number): 
   const seen: Record<string, any[]> = {}
   for (const obj of objects) {
     for (const [k, v] of Object.entries(obj)) {
-      if (v != null) (seen[k] ||= []).push(v)
+      seen[k] ||= []
+      if (v != null) seen[k].push(v)
     }
   }
   return Object.entries(seen).map(([k, vals]) => guessField(k, vals, depth))
@@ -28,12 +29,12 @@ function guessField(key: string, values: any[], depth = 0): FieldSchema {
     out.type = 'number'
   } else if (all(isPlainObject)) {
     out.type = 'object'
-    if (depth < 5) {
+    if (depth < 6) {
       out.fields = inferFieldsFromObjects(values, depth + 1)
     }
   } else if (all(Array.isArray)) {
     out.type = 'list'
-    if (depth < 5) {
+    if (depth < 6) {
       const itemObjs = values.flat().filter(isPlainObject)
       if (itemObjs.length) {
         out.fields = inferFieldsFromObjects(itemObjs, depth + 1)
@@ -60,8 +61,173 @@ const merge = <T extends Record<string, any>>(old: T[] = [], found: T[], id: key
   ...found.filter((f) => !old.some((o) => o[id] === f[id])),
 ]
 
+function mergeNestedFields(base: FieldSchema[] = [], incoming: FieldSchema[]): FieldSchema[] {
+  const out = base.map((f) => ({
+    ...f,
+    ...(f.fields ? { fields: f.fields.map((c) => ({ ...c })) } : {}),
+  }))
+  for (const inf of incoming) {
+    const idx = out.findIndex((f) => f.key === inf.key)
+    if (idx === -1) {
+      out.push(inf)
+    } else {
+      const cur = out[idx]
+      const nextFields = inf.fields?.length
+        ? mergeNestedFields(cur.fields, inf.fields)
+        : cur.fields
+      out[idx] = {
+        ...cur,
+        display: cur.display || inf.display || 'list',
+        type:
+          cur.type === 'object' || cur.type === 'list'
+            ? cur.type
+            : inf.type === 'list' || inf.type === 'object'
+              ? inf.type
+              : cur.type || inf.type,
+        ...(nextFields ? { fields: nextFields } : {}),
+      }
+    }
+  }
+  return out
+}
+
 const add = (map: Record<string, any[]>, key: string, value: any) => {
-  if (value != null) (map[key] ||= []).push(value)
+  map[key] ||= []
+  if (value != null) map[key].push(value)
+}
+
+/** Extract the body of a single Go template block starting right after `{{ with/range ... }}`. */
+function extractBlockBody(tpl: string, startIdx: number): string {
+  const tokenRe = /\{\{-?\s*(if|with|range|block|define|end)\b[\s\S]*?-?\}\}/g
+  tokenRe.lastIndex = startIdx
+  let depth = 1
+  let m: RegExpExecArray | null
+  while ((m = tokenRe.exec(tpl)) !== null) {
+    if (m[1] === 'end') {
+      depth--
+      if (depth === 0) return tpl.slice(startIdx, m.index)
+    } else {
+      depth++
+    }
+  }
+  return tpl.slice(startIdx, Math.min(tpl.length, startIdx + 1200))
+}
+
+/** Collect direct `.field` accesses (lowercase keys) inside a `with`/`range` block body. */
+function extractDirectSubkeys(blockBody: string): string[] {
+  const keys = new Set<string>()
+  // Ignore nested block scopes so inner keys aren't attributed to the outer object
+  const stripped = blockBody.replace(/\{\{-?\s*(?:with|range)\b[\s\S]*?\{\{-?\s*end\s*-?\}\}/g, '')
+  for (const m of stripped.matchAll(/(?:^|[\s({|])\.([a-z][\w-]*)(?:\.([a-z][\w-]*))?/g)) {
+    const k = m[1]
+    if (k === 'site' || k === 'page' || k === 'params' || k === 'data' || k === 'scratch' || k === 'store') {
+      continue
+    }
+    keys.add(m[2] ? `${k}.${m[2]}` : k)
+  }
+  return [...keys]
+}
+
+const KNOWN_PAGE_FIELDS: [RegExp, string, FieldSchema['type']][] = [
+  [/(?:^|[\s({|])\.Title\b/, 'title', 'string'],
+  [/(?:^|[\s({|])\.Description\b/, 'description', 'text'],
+  [/(?:^|[\s({|])\.Summary\b/, 'summary', 'text'],
+  [/(?:^|[\s({|])\.Date\b/, 'date', 'date'],
+  [/(?:^|[\s({|])\.Draft\b/, 'draft', 'boolean'],
+  [/(?:^|[\s({|])\.Tags\b/, 'tags', 'list'],
+  [/(?:^|[\s({|])\.Categories\b/, 'categories', 'list'],
+  [/(?:^|[\s({|])\.Slug\b/, 'slug', 'string'],
+  [/(?:^|[\s({|])\.Weight\b/, 'weight', 'number'],
+]
+
+function addTemplatePath(target: FieldSchema[], parts: string[], inferredType?: FieldSchema['type']) {
+  const clean = parts.map((p) => p.trim()).filter(Boolean)
+  if (!clean.length) return
+  const [head, ...rest] = clean
+  let existing = target.find((f) => f.key === head)
+  if (!existing) {
+    existing = {
+      key: head,
+      label: label(head),
+      type: rest.length ? 'object' : inferredType || 'string',
+      display: 'list',
+    }
+    target.push(existing)
+  }
+  if (rest.length) {
+    if (existing.type !== 'list') existing.type = 'object'
+    existing.fields ||= []
+    addTemplatePath(existing.fields, rest, inferredType)
+  } else if (inferredType && existing.type === 'string') {
+    existing.type = inferredType
+  }
+}
+
+function inferTemplateFields(rawTpl: string): FieldSchema[] {
+  // Strip Go template comments (including our own schema header) and HTML comments
+  const tpl = rawTpl
+    .replace(/\{\{-?\s*\/\*[\s\S]*?\*\/\s*-?\}\}/g, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+  const inferred: FieldSchema[] = []
+
+  // Page-level standard fields (avoiding .Site.Title / .Params.Title)
+  for (const [re, key, type] of KNOWN_PAGE_FIELDS) {
+    if (re.test(tpl)) addTemplatePath(inferred, [key], type)
+  }
+
+  // `range .Params.a.b` -> list field + nested item fields
+  const rangeRe = /\{\{-?\s*range\s+(?:(?:\$\w+\s*(?:,\s*\$\w+\s*)?:=\s*))?(?:\$|\.(?:Page))?\.Params\.([\w-]+(?:\.[\w-]+)*)[\s\S]*?-?\}\}/g
+  for (const m of tpl.matchAll(rangeRe)) {
+    const parts = m[1].split('.')
+    addTemplatePath(inferred, parts, 'list')
+    const body = extractBlockBody(tpl, (m.index ?? 0) + m[0].length)
+    for (const sub of extractDirectSubkeys(body)) {
+      addTemplatePath(inferred, [...parts, ...sub.split('.')])
+    }
+  }
+
+  // `with .Params.a.b` -> object field + nested child fields
+  const withRe = /\{\{-?\s*with\s+(?:\$\w+\s*:=\s*)?(?:\$|\.(?:Page))?\.Params\.([\w-]+(?:\.[\w-]+)*)[\s\S]*?-?\}\}/g
+  for (const m of tpl.matchAll(withRe)) {
+    const parts = m[1].split('.')
+    const body = extractBlockBody(tpl, (m.index ?? 0) + m[0].length)
+    const subs = extractDirectSubkeys(body)
+    if (subs.length) {
+      addTemplatePath(inferred, parts, 'object')
+      for (const sub of subs) {
+        addTemplatePath(inferred, [...parts, ...sub.split('.')])
+      }
+    } else {
+      addTemplatePath(inferred, parts)
+    }
+  }
+
+  // Direct dotted .Params.a.b.c (and $.Params / .Page.Params) references
+  for (const m of tpl.matchAll(/(?:\$|\.Page)?\.Params\.([\w-]+(?:\.[\w-]+)*)/g)) {
+    const full = m[1]
+    if (full.toLowerCase() === 'get') continue
+    addTemplatePath(inferred, full.split('.'))
+  }
+
+  // String-keyed .Param "x", .Page.Param "x", .Params.Get "x", index .Params "x", isset .Params "x"
+  for (const m of tpl.matchAll(/(?:(?:\.Page)?\.Param\s+|\.Params\.Get\s+|(?:index|isset)\s+(?:\$|\.Page)?\.Params\s+)["']([\w.-]+)["']/g)) {
+    addTemplatePath(inferred, m[1].split('.'))
+  }
+
+  // .Site.Params.* / site.Params.* grouped neatly under `siteParams`
+  const siteParamsSeen: string[] = []
+  for (const m of tpl.matchAll(/(?:(?:\$)?\.Site|site)\.Params\.([\w-]+(?:\.[\w-]+)*)/g)) {
+    if (m[1].toLowerCase() === 'get') continue
+    siteParamsSeen.push(m[1])
+  }
+  for (const m of tpl.matchAll(/(?:(?:(?:\$)?\.Site|site)\.Param\s+|(?:index|isset)\s+(?:(?:\$)?\.Site|site)\.Params\s+)["']([\w.-]+)["']/g)) {
+    siteParamsSeen.push(m[1])
+  }
+  for (const sp of siteParamsSeen) {
+    addTemplatePath(inferred, ['siteParams', ...sp.split('.')])
+  }
+
+  return inferred
 }
 
 export async function inferSchemas(
@@ -78,9 +244,9 @@ export async function inferSchemas(
   }
 
   const paths = Object.keys(files)
-  const contentRoot = (schema.contentPath || 'content').replace(/\/+$/, '')
-  const dataRoot = (schema.dataPath || 'data').replace(/\/+$/, '')
-  const layoutsRoot = (schema.layoutsPath || 'layouts').replace(/\/+$/, '')
+  const contentRoot = (schema.contentPath || 'content').replace(/^\/+|\/+$/g, '')
+  const dataRoot = (schema.dataPath || 'data').replace(/^\/+|\/+$/g, '')
+  const layoutsRoot = (schema.layoutsPath || 'layouts').replace(/^\/+|\/+$/g, '')
 
   const pages = paths.filter((p) => p.startsWith(contentRoot + '/') && p.endsWith('.md'))
   const folders = [
@@ -156,121 +322,82 @@ export async function inferSchemas(
     const seen = colSeen.get(c.pathPrefix)
     if (!seen) return c
     const guessed = Object.entries(seen).map(([k, v]) => guessField(k, v))
-    return { ...c, fields: merge(c.fields, guessed, 'key') }
+    return { ...c, fields: mergeNestedFields(c.fields, guessed) }
   })
 
-  // Infer data file schemas
+  // Infer data file schemas (objects AND top-level arrays), matching full path keys first
   const dataSchemas: Record<string, DataFileSchema> = { ...(schema.dataSchemas || {}) }
-  const dataPaths = paths.filter((p) => p.startsWith(dataRoot + '/') && detectDataFormat(p)).slice(0, 40)
+  const dataPaths = paths
+    .filter((p) => p.startsWith(dataRoot + '/') && detectDataFormat(p))
+    .slice(0, 200)
   await Promise.all(
     dataPaths.map(async (p) => {
       const format = detectDataFormat(p)!
       const src = await readSafe(p)
       if (src == null) return
       const parsed = parseDataFile(src, format)
-      if (parsed.error || !isPlainObject(parsed.value)) return
+      if (parsed.error) return
       const rel = p.slice(dataRoot.length + 1)
       const stem = rel.replace(/\.(ya?ml|toml|json)$/i, '')
-      const key = dataSchemas[rel] ? rel : dataSchemas[stem] ? stem : rel
+      // Prefer existing key matching full path, relative path, or stem; default to full path to match Schemas UI
+      const key =
+        p in dataSchemas
+          ? p
+          : rel in dataSchemas
+            ? rel
+            : stem in dataSchemas
+              ? stem
+              : p
       const existing = dataSchemas[key]
-      const seen: Record<string, any[]> = {}
-      Object.entries(parsed.value).forEach(([k, v]) => add(seen, k, v))
+      let guessedFields: FieldSchema[] = []
+      if (isPlainObject(parsed.value)) {
+        const seen: Record<string, any[]> = {}
+        Object.entries(parsed.value).forEach(([k, v]) => add(seen, k, v))
+        guessedFields = Object.entries(seen).map(([k, v]) => guessField(k, v))
+      } else if (Array.isArray(parsed.value)) {
+        const itemObjs = parsed.value.filter(isPlainObject)
+        if (itemObjs.length) {
+          guessedFields = inferFieldsFromObjects(itemObjs, 0)
+        }
+      } else {
+        return
+      }
       dataSchemas[key] = {
         label: existing?.label || label(stem.split('/').pop() || stem),
+        display: existing?.display || 'list',
+        description: existing?.description || '',
         ...existing,
-        fields: merge(
-          existing?.fields,
-          Object.entries(seen).map(([k, v]) => guessField(k, v)),
-          'key',
-        ),
+        fields: mergeNestedFields(existing?.fields, guessedFields),
       }
     }),
   )
 
-  // Infer template schemas from layout templates (excluding shortcodes)
+  // Infer template schemas from site layouts AND theme layouts (excluding shortcodes)
   const templateSchemas: Record<string, TemplateSchema> = { ...(schema.templateSchemas || {}) }
-  const templateRe = new RegExp(`^${escRe(layoutsRoot)}/(?!_?shortcodes/).+\\.html$`)
-  const mergeNestedFields = (base: FieldSchema[] = [], incoming: FieldSchema[]): FieldSchema[] => {
-    const out = base.map((f) => ({ ...f, ...(f.fields ? { fields: [...f.fields] } : {}) }))
-    for (const inf of incoming) {
-      const idx = out.findIndex((f) => f.key === inf.key)
-      if (idx === -1) {
-        out.push(inf)
-      } else if (inf.fields?.length) {
-        out[idx] = {
-          ...out[idx],
-          type: out[idx].type === 'list' ? 'list' : 'object',
-          fields: mergeNestedFields(out[idx].fields, inf.fields),
-        }
+  const siteTplRe = new RegExp(`^${escRe(layoutsRoot)}/(?!_?shortcodes/).+\\.html$`)
+  const themeTplRe = /^themes\/[^/]+\/layouts\/(?!_?shortcodes\/).+\.html$/
+  const templatePaths = paths
+    .filter((p) => siteTplRe.test(p) || themeTplRe.test(p))
+    .slice(0, 200)
+  await Promise.all(
+    templatePaths.map(async (path) => {
+      const rawTpl = await readSafe(path)
+      if (rawTpl == null) return
+      const inferred = inferTemplateFields(rawTpl)
+      const existing = templateSchemas[path]
+      const cleanRel = path
+        .replace(new RegExp(`^${escRe(layoutsRoot)}/`), '')
+        .replace(/^themes\/[^/]+\/layouts\//, '')
+        .replace(/\.html$/i, '')
+      templateSchemas[path] = {
+        label: existing?.label || cleanRel,
+        display: existing?.display || 'list',
+        description: existing?.description || '',
+        ...existing,
+        fields: mergeNestedFields(existing?.fields, inferred),
       }
-    }
-    return out
-  }
-  const addTemplatePath = (target: FieldSchema[], parts: string[], inferredType?: FieldSchema['type']) => {
-    if (!parts.length) return
-    const [head, ...rest] = parts
-    let existing = target.find((f) => f.key === head)
-    if (!existing) {
-      existing = {
-        key: head,
-        label: label(head),
-        type: rest.length ? 'object' : inferredType || 'string',
-        display: 'list',
-      }
-      target.push(existing)
-    }
-    if (rest.length) {
-      if (existing.type !== 'list') existing.type = 'object'
-      existing.fields ||= []
-      addTemplatePath(existing.fields, rest, inferredType)
-    } else if (inferredType && existing.type === 'string') {
-      existing.type = inferredType
-    }
-  }
-  const KNOWN_PAGE_FIELDS: [RegExp, string, FieldSchema['type']][] = [
-    [/(?:^|[\s({|])\.Title\b/, 'title', 'string'],
-    [/(?:^|[\s({|])\.Description\b/, 'description', 'text'],
-    [/(?:^|[\s({|])\.Summary\b/, 'summary', 'text'],
-    [/(?:^|[\s({|])\.Date\b/, 'date', 'date'],
-    [/(?:^|[\s({|])\.Draft\b/, 'draft', 'boolean'],
-    [/(?:^|[\s({|])\.Tags\b/, 'tags', 'list'],
-    [/(?:^|[\s({|])\.Categories\b/, 'categories', 'list'],
-    [/(?:^|[\s({|])\.Slug\b/, 'slug', 'string'],
-  ]
-
-  for (const path of paths.filter((p) => templateRe.test(p)).slice(0, 80)) {
-    const rawTpl = await readSafe(path)
-    if (rawTpl == null) continue
-    // Strip Hugo template comments so our own schema comment header isn't rescanned
-    const tpl = rawTpl.replace(/\{\{-?\s*\/\*[\s\S]*?\*\/\s*-?\}\}/g, '')
-    const inferred: FieldSchema[] = []
-    for (const [re, key, type] of KNOWN_PAGE_FIELDS) {
-      if (re.test(tpl)) addTemplatePath(inferred, [key], type)
-    }
-    // Range over .Params.* implies a list field
-    for (const m of tpl.matchAll(/\brange\s+(?:\$|\.(?:Page|Site))?\.Params\.([\w-]+(?:\.[\w-]+)*)/g)) {
-      addTemplatePath(inferred, m[1].split('.'), 'list')
-    }
-    // Dotted .Params.a.b.c references
-    for (const m of tpl.matchAll(/(?:\$|\.(?:Page))?\.Params\.([\w-]+(?:\.[\w-]+)*)/g)) {
-      const full = m[1]
-      if (full.toLowerCase() === 'get') continue
-      addTemplatePath(inferred, full.split('.'))
-    }
-    // String-keyed .Param "x", .Params.Get "x", index .Params "x"
-    for (const m of tpl.matchAll(/(?:\.Param\s+|\.Params\.Get\s+|index\s+(?:\$|\.Page)?\.Params\s+)["']([\w.-]+)["']/g)) {
-      addTemplatePath(inferred, m[1].split('.'))
-    }
-    const existing = templateSchemas[path]
-    const cleanRel = path.replace(new RegExp(`^${escRe(layoutsRoot)}/`), '').replace(/\.html$/i, '')
-    templateSchemas[path] = {
-      label: existing?.label || cleanRel,
-      display: existing?.display || 'list',
-      description: existing?.description || '',
-      ...existing,
-      fields: mergeNestedFields(existing?.fields, inferred),
-    }
-  }
+    }),
+  )
 
   // Infer shortcode schemas from layouts and theme layouts
   const shortcodes: Record<string, ShortcodeSchema> = { ...schema.shortcodeSchemas }

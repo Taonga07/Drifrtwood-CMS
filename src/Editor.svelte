@@ -80,6 +80,7 @@
   let overIdx = $state<number | null>(null)
   let insertAt = $state<number | null>(null)
   let insertQuery = $state('')
+  let fmOpen = $state(true)
   let fmtBar = $state<{ x: number; y: number; blockIdx: number; start: number; end: number } | null>(null)
 
   const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -541,16 +542,31 @@
         {dataParsed.error}
       </div>
     {/if}
-    <textarea
-      class="textarea textarea-mono"
-      style="min-height: 68vh"
-      readonly={readOnly}
-      value={rawText}
-      oninput={(e) => persistText((e.currentTarget as HTMLTextAreaElement).value)}
-    ></textarea>
+    <div class="editor-raw-wrap">
+      <div class="editor-raw-head">
+        <span class="mono">{dataFormat ? dataFormat.toUpperCase() : path.split('.').pop()?.toUpperCase() || 'TEXT'} source</span>
+        <span class="mono tabular">{rawText.split('\n').length} lines</span>
+      </div>
+      <textarea
+        class="textarea textarea-mono editor-raw-area"
+        readonly={readOnly}
+        value={rawText}
+        oninput={(e) => persistText((e.currentTarget as HTMLTextAreaElement).value)}
+      ></textarea>
+    </div>
 
   {:else if dataFormat && dataParsed}
-    <div class="card">
+    <div class="editor-sheet editor-sheet-data">
+      <div class="spread" style="margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border)">
+        <div class="row" style="gap: 8px">
+          <Icon name="files" size={14} />
+          <strong>{matchedDataSchema?.label || path.split('/').pop()}</strong>
+          <span class="tag mono">{dataFormat.toUpperCase()}</span>
+          {#if matchedDataSchema?.description}
+            <span class="small muted">{matchedDataSchema.description}</span>
+          {/if}
+        </div>
+      </div>
       {#if dataParsed.error}
         <div style="color: var(--danger); margin-bottom: 10px">
           Cannot parse {dataFormat.toUpperCase()}: {dataParsed.error}
@@ -614,23 +630,38 @@
       />
 
       {#if extraFields.length}
-        <div class="grid-form" style="margin-bottom: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--border)">
-          {#each extraFields as f (f.key)}
-            <Field
-              field={f}
-              disabled={readOnly}
-              bind:value={() => meta[f.key], (v) => { meta[f.key] = v; commitBlocks() }}
-            />
-          {/each}
+        <div class="fm-panel">
+          <button type="button" class="fm-head" onclick={() => (fmOpen = !fmOpen)}>
+            <span class="row" style="gap: 6px">
+              <Icon name={fmOpen ? 'chevron-down' : 'layers'} size={13} />
+              <span>Frontmatter</span>
+              <span class="muted mono" style="font-weight: 400">({extraFields.length})</span>
+            </span>
+            <span class="small mono" style="font-weight: 400">{fmFormat.toUpperCase()}</span>
+          </button>
+          {#if fmOpen}
+            <div class="fm-body">
+              <div class="grid-form">
+                {#each extraFields as f (f.key)}
+                  <Field
+                    field={f}
+                    disabled={readOnly}
+                    bind:value={() => meta[f.key], (v) => { meta[f.key] = v; commitBlocks() }}
+                  />
+                {/each}
+              </div>
+            </div>
+          {/if}
         </div>
       {/if}
 
-      <div class="stack" style="gap: 4px">
+      <div class="stack" style="gap: 6px">
         {#each blocks as blk, i (blk.id)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="block-row"
             class:drag-over={overIdx === i && dragIdx !== i}
+            class:is-heading={blk.type === 'h1' || blk.type === 'h2' || blk.type === 'h3'}
             draggable={!readOnly}
             ondragstart={() => (dragIdx = i)}
             ondragover={(e) => { e.preventDefault(); overIdx = i }}
@@ -711,20 +742,44 @@
                   onDuplicate={() => duplicateBlock(i)}
                   onRemove={() => deleteBlock(i)}
                 />
-              {:else}
-                {#if blk.type === 'code'}
-                  <div class="row" style="margin-bottom: 4px">
+              {:else if blk.type === 'code'}
+                <div class="block-code-wrap">
+                  <div class="block-code-bar">
                     <input
-                      class="input input-sm mono"
-                      style="width: 110px"
-                      placeholder="lang"
+                      class="block-code-lang"
+                      placeholder="language (e.g. ts)"
                       disabled={readOnly}
                       value={blk.lang || ''}
                       oninput={(e) => { blk.lang = (e.currentTarget as HTMLInputElement).value; commitBlocks() }}
                     />
+                    <span class="mono small muted" style="font-size: 10.5px">CODE</span>
                   </div>
-                {:else if blk.type === 'table' || blk.type === 'html'}
-                  <span class="muted small mono">{BLOCK_LABELS[blk.type]}</span>
+                  <textarea
+                    use:autosize
+                    rows="2"
+                    class="block-input block-code"
+                    readonly={readOnly}
+                    placeholder="Write code..."
+                    value={blk.content}
+                    oninput={(e) => handleBlockInput(i, e.currentTarget as HTMLTextAreaElement)}
+                    onmouseup={(e) => handleSelectText(i, e)}
+                    onkeyup={(e) => handleSelectText(i, e)}
+                    onpaste={(e) => handlePasteOrDrop(e, i)}
+                    onkeydown={(e) => {
+                      if (e.key === 'Backspace' && !blk.content && blocks.length > 1) {
+                        e.preventDefault()
+                        deleteBlock(i)
+                      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+                        e.preventDefault()
+                        if (e.shiftKey) redo()
+                        else undo()
+                      }
+                    }}
+                  ></textarea>
+                </div>
+              {:else}
+                {#if blk.type === 'table' || blk.type === 'html' || blk.type === 'ul' || blk.type === 'ol'}
+                  <span class="block-type-pill">{BLOCK_LABELS[blk.type]}</span>
                 {/if}
                 <textarea
                   use:autosize
@@ -734,7 +789,7 @@
                   class:block-h2={blk.type === 'h2'}
                   class:block-h3={blk.type === 'h3'}
                   class:block-quote={blk.type === 'quote'}
-                  class:block-code={blk.type === 'code' || blk.type === 'table' || blk.type === 'html'}
+                  class:block-code-standalone={blk.type === 'table' || blk.type === 'html'}
                   readonly={readOnly}
                   placeholder={i === 0 ? "Type '/' for blocks, paste an image, or write..." : 'Write...'}
                   value={blk.content}
@@ -769,28 +824,41 @@
           </div>
 
           {#if insertAt === i}
-            <div class="card" style="padding: 10px; margin: 4px 0 8px 28px">
-              <div class="row" style="margin-bottom: 8px">
+            <div class="insert-menu">
+              <div class="row" style="margin-bottom: 8px; flex-wrap: nowrap">
                 <input class="input input-sm" placeholder="Filter blocks..." bind:value={insertQuery} />
-                <button type="button" class="btn btn-ghost btn-sm" onclick={() => (insertAt = null)}>Close</button>
+                <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="Close block menu" onclick={() => (insertAt = null)}>
+                  <Icon name="x" size={13} />
+                </button>
               </div>
-              <div class="row" style="gap: 4px">
+              <div class="insert-section-label">Blocks</div>
+              <div class="insert-grid">
                 {#each Object.entries(BLOCK_LABELS) as [type, lbl] (type)}
                   {#if type !== 'shortcode' && type !== 'data' && (!insertQuery || lbl.toLowerCase().includes(insertQuery.toLowerCase()))}
-                    <button type="button" class="btn btn-sm" onclick={() => insertBlock(i, type as BlockType)}>{lbl}</button>
-                  {/if}
-                {/each}
-                {#each Object.keys(schema.shortcodeSchemas) as scName (scName)}
-                  {#if !insertQuery || scName.toLowerCase().includes(insertQuery.toLowerCase())}
-                    <button type="button" class="btn btn-sm mono" onclick={() => insertBlock(i, 'shortcode', scName)}>sc:{scName}</button>
-                  {/if}
-                {/each}
-                {#each dataFiles as df (df.path)}
-                  {#if !insertQuery || df.name.toLowerCase().includes(insertQuery.toLowerCase())}
-                    <button type="button" class="btn btn-sm mono" onclick={() => insertBlock(i, 'data', df.name)}>data:{df.name}</button>
+                    <button type="button" class="btn btn-sm" style="justify-content: flex-start" onclick={() => insertBlock(i, type as BlockType)}>{lbl}</button>
                   {/if}
                 {/each}
               </div>
+              {#if Object.keys(schema.shortcodeSchemas).some((s) => !insertQuery || s.toLowerCase().includes(insertQuery.toLowerCase()))}
+                <div class="insert-section-label">Shortcodes</div>
+                <div class="insert-grid">
+                  {#each Object.keys(schema.shortcodeSchemas) as scName (scName)}
+                    {#if !insertQuery || scName.toLowerCase().includes(insertQuery.toLowerCase())}
+                      <button type="button" class="btn btn-sm mono" style="justify-content: flex-start" onclick={() => insertBlock(i, 'shortcode', scName)}>{scName}</button>
+                    {/if}
+                  {/each}
+                </div>
+              {/if}
+              {#if dataFiles.some((d) => !insertQuery || d.name.toLowerCase().includes(insertQuery.toLowerCase()))}
+                <div class="insert-section-label">Data files</div>
+                <div class="insert-grid">
+                  {#each dataFiles as df (df.path)}
+                    {#if !insertQuery || df.name.toLowerCase().includes(insertQuery.toLowerCase())}
+                      <button type="button" class="btn btn-sm mono" style="justify-content: flex-start" onclick={() => insertBlock(i, 'data', df.name)}>{df.name}</button>
+                    {/if}
+                  {/each}
+                </div>
+              {/if}
             </div>
           {/if}
         {/each}
@@ -800,7 +868,7 @@
         <button
           type="button"
           class="btn btn-ghost btn-sm muted"
-          style="margin-top: 10px"
+          style="margin-top: 16px"
           onclick={() => insertBlock(blocks.length - 1, 'text')}
         >
           <Icon name="plus" size={13} />
@@ -820,8 +888,14 @@
           <Icon name="redo" size={13} />
           <span>Redo</span>
         </button>
+        {#if !readOnly}
+          <button type="button" class="btn btn-ghost btn-sm" onclick={() => insertBlock(blocks.length - 1, 'text')}>
+            <Icon name="plus" size={13} />
+            <span>Block</span>
+          </button>
+        {/if}
       </div>
-      <div class="row mono small">
+      <div class="row mono small tabular" style="gap: 8px">
         <span>{wordCount} words</span>
         <span>·</span>
         <span>{readMins} min read</span>
