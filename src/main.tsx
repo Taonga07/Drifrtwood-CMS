@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App as AntApp, Button, ConfigProvider, Dropdown, Form, Input, Layout, Menu, Spin, theme } from 'antd'
-import { Schemas } from './Shortcode'
+import { Schemas } from './fields'
 import {
   SCHEMA_PATH,
   blob,

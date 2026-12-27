@@ -38,7 +38,8 @@ import { HeadingNode, QuoteNode } from '@lexical/rich-text'
 import { ListItemNode, ListNode } from '@lexical/list'
 import { LinkNode, TOGGLE_LINK_COMMAND } from '@lexical/link'
 import { CodeNode } from '@lexical/code'
-import { BlockNode, Schemas, isBlockNode } from './Shortcode'
+import { Schemas } from './fields'
+import { BlockNode, isBlockNode } from './Shortcode'
 import { create, parse, print } from './shortcodes'
 
 function transformers(blocks: string[]): Transformer[] {

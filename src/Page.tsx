@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, lazy } from 'react'
 import { App as AntApp, Button, Form, Input, Segmented, Spin } from 'antd'
 const Editor = lazy(() => import('./Editor'))
-import { Field } from './Shortcode'
+import { Field } from './fields'
 import {
   blob,
   detectDataFormat,
