@@ -283,7 +283,7 @@ export function FileFinder({
             emptyText: <Empty description="No matching files" image={Empty.PRESENTED_IMAGE_SIMPLE} />,
           }}
           key={hasFilter ? 'filtered' : 'all'}
-          expandable={{ defaultExpandAllRows: !!hasFilter }}
+          expandable={{ defaultExpandAllRows: true }}
           dataSource={byFolder(filtered)}
           columns={[
             {
