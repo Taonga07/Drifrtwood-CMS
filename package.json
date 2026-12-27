@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
-    "@bundled-es-modules/memfs": "^4.17.0",
     "@lexical/code": "^0.50.0",
     "@lexical/link": "^0.50.0",
     "@lexical/list": "^0.50.0",
@@ -21,6 +20,7 @@
     "@lexical/rich-text": "^0.50.0",
     "@lexical/selection": "^0.50.0",
     "@octokit/rest": "^22.0.1",
+    "@zenfs/core": "^3.0.1",
     "antd": "^6.6.3",
     "idb-keyval": "^6.3.0",
     "js-yaml": "^5.4.1",

@@ -17,15 +17,14 @@ import {
 } from './types';
 import { DRIFTWOOD_SCHEMA_PATH, createDefaultSiteSchema, normPath, parseHugoFile, serializeHugoFile } from './hugo';
 import {
-  MemfsWorkspace, computeLocalChanges, createStarterSiteFiles, deleteWorkspaceIdb, loadDirectoryHandle,
+  ZenfsWorkspace, computeLocalChanges, createStarterSiteFiles, deleteWorkspaceIdb, loadDirectoryHandle,
   loadWorkspaceIdb, pickLocalFolderAndScan, projectWorkspaceFromVolume, saveDirectoryHandle,
   saveWorkspaceIdb, scanDirectoryHandle, writePathsToDirectoryHandle
 } from './vfs';
 import { GitHubClient, registryService } from './github';
 import { HugoPageEditor } from './editor';
 import { DataFileEditorView, UnifiedExplorer } from './explorers';
-import { EditorialDashboard, WebsitesHub } from './dashboard';
-import { SchemaStudio, SettingsAndAccountModal } from './schemas';
+import { EditorialDashboard, SchemaStudio, SettingsAndAccountModal, WebsitesHub } from './workspace';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
@@ -46,7 +45,7 @@ function renderCollectionIcon(icon: SidebarIconName) {
 
 function AppWorkspace() {
   const { message } = AntdApp.useApp();
-  const memfsRef = useRef(new MemfsWorkspace());
+  const memfsRef = useRef(new ZenfsWorkspace());
 
   const [settings, setSettings] = useState<UserSettings>(() => {
     try { const raw = localStorage.getItem(SETTINGS_LS_KEY); return raw ? { ...DEFAULT_USER_SETTINGS, ...JSON.parse(raw) } : DEFAULT_USER_SETTINGS; }
@@ -93,6 +92,7 @@ function AppWorkspace() {
   const [settingsTab, setSettingsTab] = useState('appearance');
   const [createBranchOpen, setCreateBranchOpen] = useState(false);
   const [newBranchInput, setNewBranchInput] = useState('');
+  const [creatingBranch, setCreatingBranch] = useState(false);
 
   const [files, setFiles] = useState<HugoFile[]>([]);
   const [dataFiles, setDataFiles] = useState<HugoDataFile[]>([]);
@@ -128,12 +128,38 @@ function AppWorkspace() {
   const currentMap = useMemo(() => memfsRef.current.toSnapshotMap(), [vfsRev]);
   const localChanges = useMemo(() => computeLocalChanges(baselineMap, currentMap, configPath), [baselineMap, currentMap, configPath]);
 
-  const openWebsite = async (site: ConnectedWebsite, clientOverride?: GitHubClient) => {
+  const hydrateSvgMedia = async (items: HugoMediaItem[], site: ConnectedWebsite, client?: GitHubClient): Promise<HugoMediaItem[]> => {
+    if (site.storageMode !== 'github' || !site.repository || !client) return items;
+    const { owner, name } = site.repository;
+    const targets = items.filter((m) => /\.svg$/i.test(m.path) && !m.url.startsWith('data:')).slice(0, 20);
+    if (targets.length === 0) return items;
+    const resolved = new Map<string, string>();
+    await Promise.all(targets.map(async (m) => {
+      const dataUrl = await client.fetchMediaDataUrl(owner, name, m.sha, m.path);
+      if (dataUrl) resolved.set(m.path, dataUrl);
+    }));
+    return items.map((m) => (resolved.has(m.path) ? { ...m, url: resolved.get(m.path)! } : m));
+  };
+
+  const resolveMediaItem = useCallback(async (item: HugoMediaItem): Promise<string | null> => {
+    if (item.url.startsWith('data:')) return item.url;
+    if (activeSite?.storageMode !== 'github' || !activeSite.repository || !githubClient || !item.sha) return null;
+    const dataUrl = await githubClient.fetchMediaDataUrl(activeSite.repository.owner, activeSite.repository.name, item.sha, item.path);
+    if (!dataUrl) return null;
+    setMediaItems((prev) => {
+      const next = prev.map((m) => (m.path === item.path ? { ...m, url: dataUrl } : m));
+      projectMemfs(activeSite.id, undefined, next);
+      return next;
+    });
+    return dataUrl;
+  }, [activeSite, githubClient, projectMemfs]);
+
+  const openWebsite = async (site: ConnectedWebsite, clientOverride?: GitHubClient, forceSync = false) => {
     setLoading(true); setEditingPagePath(null); setEditingDataPath(null);
     registryService.setActiveSiteId(site.id); setActiveSite(site);
     try {
       const cached = await loadWorkspaceIdb(site.id);
-      if (cached && Object.keys(cached.working).length > 0) {
+      if (!forceSync && cached && Object.keys(cached.working).length > 0) {
         memfsRef.current.loadSnapshot(cached.working);
         const bMap = new Map(Object.entries(cached.baseline || cached.working));
         setBaselineMap(bMap); setMediaItems(cached.media || []); projectMemfs(undefined, bMap, cached.media || []);
@@ -144,25 +170,44 @@ function AppWorkspace() {
         setCurrentBranch(branch);
         if (client) {
           setBranches(await client.getBranches(site.repository.owner, site.repository.name, branch).catch(() => [{ name: branch, commitSha: 'head', isDefault: true }]));
-          if (!cached || Object.keys(cached.working).length === 0) {
+          if (forceSync || !cached || Object.keys(cached.working).length === 0) {
             const snap = await client.fetchRepoIntoSnapshot(site.repository.owner, site.repository.name, branch);
-            memfsRef.current.loadSnapshot(snap.files);
-            const bMap = new Map(Object.entries(snap.files));
-            setBaselineMap(bMap); setMediaItems(snap.media); projectMemfs(site.id, bMap, snap.media);
+            const nextMedia = await hydrateSvgMedia(snap.media, site, client);
+            const newBaseline = new Map(Object.entries(snap.files));
+            const nextWorking: Record<string, string> = { ...snap.files };
+            if (forceSync) {
+              const oldBase = baselineMap;
+              const curSnap = memfsRef.current.toSnapshotMap();
+              for (const [p, curVal] of curSnap.entries()) {
+                if (oldBase.get(p) !== curVal) nextWorking[p] = curVal;
+              }
+              for (const p of oldBase.keys()) {
+                if (!curSnap.has(p)) delete nextWorking[p];
+              }
+            }
+            memfsRef.current.loadSnapshot(nextWorking);
+            setBaselineMap(newBaseline); setMediaItems(nextMedia); projectMemfs(site.id, newBaseline, nextMedia);
+            if (forceSync) message.success(`Synced "${site.name}" from GitHub (${branch})`);
           }
         }
       } else if (site.storageMode === 'local_folder') {
         setBranches([{ name: 'local-disk', commitSha: 'disk', isDefault: true }]); setCurrentBranch('local-disk');
-        if (!cached) {
+        if (forceSync || !cached) {
           const handle = await loadDirectoryHandle(site.id);
           if (handle) {
             const scanned = await scanDirectoryHandle(handle);
             memfsRef.current.loadSnapshot(scanned.files);
             const bMap = new Map(Object.entries(scanned.files));
             setBaselineMap(bMap); setMediaItems(scanned.media); projectMemfs(site.id, bMap, scanned.media);
+            if (forceSync) message.success(`Synced "${site.name}" from local folder`);
+          } else if (forceSync) {
+            message.info('Local folder permission is unavailable; keeping cached browser workspace.');
           }
         }
-      } else { setBranches([{ name: 'main', commitSha: 'local', isDefault: true }]); setCurrentBranch('main'); }
+      } else {
+        setBranches([{ name: 'main', commitSha: 'local', isDefault: true }]); setCurrentBranch('main');
+        if (forceSync) message.info('Local browser workspace is already up to date.');
+      }
       setView('dashboard');
     } catch (err: any) { message.error(err?.message || 'Failed loading workspace'); }
     finally { setLoading(false); }
@@ -186,7 +231,7 @@ function AppWorkspace() {
     void boot();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const mutateMemfs = (fn: (vfs: MemfsWorkspace) => void) => { fn(memfsRef.current); projectMemfs(activeSite?.id); };
+  const mutateMemfs = (fn: (vfs: ZenfsWorkspace) => void) => { fn(memfsRef.current); projectMemfs(activeSite?.id); };
 
   const handleRevertPaths = (paths: string[]) => {
     mutateMemfs((vfs) => {
@@ -233,11 +278,14 @@ function AppWorkspace() {
     setLoading(true);
     try {
       const snap = await githubClient.fetchRepoIntoSnapshot(activeSite.repository.owner, activeSite.repository.name, branch);
+      const nextMedia = await hydrateSvgMedia(snap.media, activeSite, githubClient);
       memfsRef.current.loadSnapshot(snap.files);
       const bMap = new Map(Object.entries(snap.files));
-      setBaselineMap(bMap); setMediaItems(snap.media); setCurrentBranch(branch); setEditingPagePath(null); setEditingDataPath(null);
-      projectMemfs(activeSite.id, bMap, snap.media);
+      setBaselineMap(bMap); setMediaItems(nextMedia); setCurrentBranch(branch); setEditingPagePath(null); setEditingDataPath(null);
+      projectMemfs(activeSite.id, bMap, nextMedia);
       message.info(`Switched to branch "${branch}"`);
+    } catch (err: any) {
+      message.error(err?.message || `Failed switching to "${branch}"`);
     } finally { setLoading(false); }
   };
 
@@ -338,6 +386,7 @@ function AppWorkspace() {
                   onRevertFile={(path) => handleRevertPaths([path])}
                   onPushSingleFile={(path, msg) => handlePushSelected([path], msg, currentBranch, false)}
                   onDeleteFile={(f) => { mutateMemfs((v) => v.deleteFile(f.path)); setEditingPagePath(null); }}
+                  onResolveMedia={resolveMediaItem}
                 />
               ) : editingData ? (
                 <DataFileEditorView dataFile={editingData} allMedia={mediaItems} onBack={() => setEditingDataPath(null)} onAutoSaveData={(path, nextRaw) => mutateMemfs((v) => v.writeFile(path, nextRaw))} onDeleteDataFile={(path) => mutateMemfs((v) => v.deleteFile(path))} />
@@ -404,7 +453,7 @@ function AppWorkspace() {
                   localChanges={localChanges} branches={branches} currentBranch={currentBranch} githubClient={githubClient} localCommits={localCommits}
                   onSwitchBranch={handleSwitchBranch} onRevertPaths={handleRevertPaths} onPushSelected={handlePushSelected}
                   onCreateBranchFromCommit={handleCreateBranchFromSha} onNavigateCollection={(id) => { setActiveCollectionId(id); setView('collection'); }}
-                  onRefresh={() => openWebsite(activeSite)}
+                  onRefresh={() => openWebsite(activeSite, undefined, true)}
                 />
               ) : view === 'schemas' ? (
                 <SchemaStudio
@@ -417,7 +466,7 @@ function AppWorkspace() {
               ) : (
                 <UnifiedExplorer
                   collection={activeCollection} files={files} mediaItems={mediaItems} dataFiles={dataFiles} layoutFiles={layoutFiles}
-                  configRaw={configRaw} configPath={configPath} siteSchema={siteSchema}
+                  allPaths={Array.from(currentMap.keys())} configRaw={configRaw} configPath={configPath} siteSchema={siteSchema}
                   onOpenPage={(f) => setEditingPagePath(f.path)} onOpenData={(df) => setEditingDataPath(df.path)}
                   onCreatePage={(path, title, layout) => {
                     const fm: Record<string, any> = { title, date: new Date().toISOString().slice(0, 10), draft: false, ...(layout ? { layout } : {}) };
@@ -432,20 +481,48 @@ function AppWorkspace() {
                     const parsed = parseHugoFile(f.raw, copyPath);
                     mutateMemfs((v) => v.writeFile(copyPath, serializeHugoFile({ ...parsed.frontmatter, title: `${parsed.frontmatter.title || f.name} (Copy)` }, parsed.content, parsed.format)));
                   }}
-                  onCreateFolder={(dir) => mutateMemfs((v) => v.mkdir(dir))}
-                  onUploadMedia={(filename, dataUrl) => {
-                    const item: HugoMediaItem = { name: filename.split('/').pop() || filename, path: normPath(filename), sha: `local-${Date.now()}`, size: Math.round(dataUrl.length * 0.75), url: dataUrl };
-                    setMediaItems((prev) => [item, ...prev]);
+                  onCreateFolder={(dir) => {
+                    const cleanDir = normPath(dir);
+                    if (cleanDir) mutateMemfs((v) => v.writeFile(`${cleanDir}/.gitkeep`, ''));
+                  }}
+                  onUploadMedia={async (filename, dataUrl) => {
+                    const cleanPath = normPath(filename);
+                    const existing = mediaItems.find((m) => m.path === cleanPath);
+                    let uploaded: HugoMediaItem = {
+                      name: cleanPath.split('/').pop() || cleanPath,
+                      path: cleanPath,
+                      sha: existing?.sha || `local-${Date.now()}`,
+                      size: Math.round(dataUrl.length * 0.75),
+                      url: dataUrl
+                    };
                     if (activeSite.storageMode === 'github' && activeSite.repository && githubClient) {
-                      void githubClient.uploadMedia(activeSite.repository.owner, activeSite.repository.name, filename, dataUrl, `Upload ${item.name}`, currentBranch);
+                      uploaded = await githubClient.uploadMedia(
+                        activeSite.repository.owner,
+                        activeSite.repository.name,
+                        cleanPath,
+                        dataUrl,
+                        `Upload ${uploaded.name}`,
+                        currentBranch,
+                        existing?.sha
+                      );
+                    }
+                    const nextMedia = [uploaded, ...mediaItems.filter((m) => m.path !== cleanPath)];
+                    setMediaItems(nextMedia);
+                    projectMemfs(activeSite.id, undefined, nextMedia);
+                  }}
+                  onDeleteMedia={async (item) => {
+                    try {
+                      if (activeSite.storageMode === 'github' && activeSite.repository && githubClient && !item.sha.startsWith('local-') && !item.sha.startsWith('fs-')) {
+                        await githubClient.deleteMedia(activeSite.repository.owner, activeSite.repository.name, item.path, item.sha, `Delete ${item.name}`, currentBranch);
+                      }
+                      const nextMedia = mediaItems.filter((m) => m.path !== item.path);
+                      setMediaItems(nextMedia);
+                      projectMemfs(activeSite.id, undefined, nextMedia);
+                    } catch (err: any) {
+                      message.error(err?.message || `Failed deleting ${item.name}`);
                     }
                   }}
-                  onDeleteMedia={(item) => {
-                    setMediaItems((prev) => prev.filter((m) => m.path !== item.path));
-                    if (activeSite.storageMode === 'github' && activeSite.repository && githubClient) {
-                      void githubClient.deleteMedia(activeSite.repository.owner, activeSite.repository.name, item.path, item.sha, `Delete ${item.name}`, currentBranch);
-                    }
-                  }}
+                  onResolveMedia={resolveMediaItem}
                 />
               )}
           </Content>
@@ -470,12 +547,18 @@ function AppWorkspace() {
           }}
         />
 
-        <Modal title="Create Branch" open={createBranchOpen} onCancel={() => setCreateBranchOpen(false)} onOk={async () => {
+        <Modal title="Create Branch" open={createBranchOpen} confirmLoading={creatingBranch} onCancel={() => setCreateBranchOpen(false)} onOk={async () => {
           if (!activeSite?.repository || !githubClient || !newBranchInput.trim()) return;
-          await githubClient.createBranch(activeSite.repository.owner, activeSite.repository.name, newBranchInput.trim(), currentBranch);
-          setBranches((prev) => [{ name: newBranchInput.trim(), commitSha: 'head' }, ...prev]);
-          setCreateBranchOpen(false); setNewBranchInput('');
-          await handleSwitchBranch(newBranchInput.trim());
+          setCreatingBranch(true);
+          try {
+            const cleanBranch = newBranchInput.trim().replace(/\s+/g, '-');
+            await githubClient.createBranch(activeSite.repository.owner, activeSite.repository.name, cleanBranch, currentBranch);
+            setBranches((prev) => [{ name: cleanBranch, commitSha: 'head' }, ...prev]);
+            setCreateBranchOpen(false); setNewBranchInput('');
+            await handleSwitchBranch(cleanBranch);
+          } catch (err: any) {
+            message.error(err?.message || 'Failed creating branch');
+          } finally { setCreatingBranch(false); }
         }}>
           <Input prefix={<BranchesOutlined />} value={newBranchInput} onChange={(e) => setNewBranchInput(e.target.value)} placeholder="feature/new-docs" />
         </Modal>

@@ -1,4 +1,4 @@
-import { Volume } from '@bundled-es-modules/memfs';
+import { InMemory, configureSingleSync, fs as zenfs } from '@zenfs/core';
 import { createStore, del, get, set } from 'idb-keyval';
 import {
   ConnectedWebsite,
@@ -29,11 +29,9 @@ const folderHandleStore = createStore('driftwood-handles-db', 'handles');
 const TEXT_EXT_RE = /\.(md|markdown|yaml|yml|toml|json|html|htm|css|js|ts|txt|xml|svg)$/i;
 const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|svg|avif|ico)$/i;
 
-export class MemfsWorkspace {
-  public vol: InstanceType<typeof Volume>;
-
+export class ZenfsWorkspace {
   constructor() {
-    this.vol = new Volume();
+    this.reset();
   }
 
   private abs(path: string): string {
@@ -41,25 +39,48 @@ export class MemfsWorkspace {
     return clean ? `/${clean}` : '/';
   }
 
+  private reset() {
+    configureSingleSync(InMemory);
+  }
+
   loadSnapshot(entries: Record<string, string>) {
-    this.vol.reset();
-    const mapped: Record<string, string> = {};
+    this.reset();
     for (const [k, v] of Object.entries(entries)) {
       const p = normPath(k);
-      if (p) mapped[`/${p}`] = v;
+      if (p) this.writeFile(p, v);
     }
-    this.vol.fromJSON(mapped);
   }
 
   toSnapshotMap(): Map<string, string> {
-    const rawJson = this.vol.toJSON();
     const out = new Map<string, string>();
-    for (const [k, v] of Object.entries(rawJson)) {
-      if (typeof v === 'string') {
-        const clean = normPath(k);
-        if (clean) out.set(clean, v);
+    const walk = (dirAbs: string) => {
+      let names: string[] = [];
+      try {
+        names = zenfs.readdirSync(dirAbs) as string[];
+      } catch {
+        return;
       }
-    }
+      for (const name of names) {
+        const full = dirAbs === '/' ? `/${name}` : `${dirAbs}/${name}`;
+        let st;
+        try {
+          st = zenfs.statSync(full);
+        } catch {
+          continue;
+        }
+        if (st?.isDirectory()) {
+          walk(full);
+        } else if (st?.isFile()) {
+          try {
+            const clean = normPath(full);
+            if (clean) out.set(clean, String(zenfs.readFileSync(full, 'utf8')));
+          } catch {
+            // Skip unreadable entry
+          }
+        }
+      }
+    };
+    walk('/');
     return out;
   }
 
@@ -71,9 +92,9 @@ export class MemfsWorkspace {
 
   readFile(path: string): string | null {
     const a = this.abs(path);
-    if (!this.vol.existsSync(a)) return null;
+    if (!zenfs.existsSync(a)) return null;
     try {
-      return String(this.vol.readFileSync(a, 'utf8'));
+      return String(zenfs.readFileSync(a, 'utf8'));
     } catch {
       return null;
     }
@@ -82,29 +103,29 @@ export class MemfsWorkspace {
   writeFile(path: string, content: string) {
     const a = this.abs(path);
     const parent = getParentDir(path);
-    if (parent) this.vol.mkdirSync(this.abs(parent), { recursive: true });
-    this.vol.writeFileSync(a, content);
+    if (parent) zenfs.mkdirSync(this.abs(parent), { recursive: true });
+    zenfs.writeFileSync(a, content, 'utf8');
   }
 
   mkdir(dirPath: string) {
     const a = this.abs(dirPath);
-    if (a !== '/') this.vol.mkdirSync(a, { recursive: true });
+    if (a !== '/') zenfs.mkdirSync(a, { recursive: true });
   }
 
   deleteFile(path: string) {
     const a = this.abs(path);
-    if (this.vol.existsSync(a)) {
-      this.vol.rmSync(a, { recursive: true, force: true });
+    if (zenfs.existsSync(a)) {
+      zenfs.rmSync(a, { recursive: true, force: true });
     }
   }
 
   renamePath(oldPath: string, newPath: string) {
     const oldAbs = this.abs(oldPath);
     const newAbs = this.abs(newPath);
-    if (!this.vol.existsSync(oldAbs) || oldAbs === newAbs) return;
+    if (!zenfs.existsSync(oldAbs) || oldAbs === newAbs) return;
     const parent = getParentDir(newPath);
-    if (parent) this.vol.mkdirSync(this.abs(parent), { recursive: true });
-    this.vol.renameSync(oldAbs, newAbs);
+    if (parent) zenfs.mkdirSync(this.abs(parent), { recursive: true });
+    zenfs.renameSync(oldAbs, newAbs);
   }
 
   renameFolder(oldPrefix: string, newPrefix: string) {
@@ -126,8 +147,8 @@ export class MemfsWorkspace {
     const clean = normPath(prefix);
     if (!clean) return;
     const a = this.abs(clean);
-    if (this.vol.existsSync(a)) {
-      this.vol.rmSync(a, { recursive: true, force: true });
+    if (zenfs.existsSync(a)) {
+      zenfs.rmSync(a, { recursive: true, force: true });
     }
   }
 }
@@ -319,7 +340,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 /* Snapshot Projection into Typed Hugo Domain Collections */
-export function projectWorkspaceFromVolume(vol: MemfsWorkspace): {
+export function projectWorkspaceFromVolume(vol: ZenfsWorkspace): {
   files: HugoFile[];
   dataFiles: HugoDataFile[];
   layoutFiles: HugoLayoutFile[];
@@ -355,22 +376,26 @@ export function projectWorkspaceFromVolume(vol: MemfsWorkspace): {
   const layoutFiles: HugoLayoutFile[] = [];
 
   for (const [path, raw] of snap.entries()) {
-    if (path === DRIFTWOOD_SCHEMA_PATH) continue;
+    if (path === DRIFTWOOD_SCHEMA_PATH || path.endsWith('/.gitkeep') || path === '.gitkeep') continue;
     const lower = path.toLowerCase();
     if (isHugoConfigPath(path, configPath)) {
-      dataFiles.push(parseDataFile(path, raw, 'memfs', siteSchema));
+      dataFiles.push(parseDataFile(path, raw, 'zenfs', siteSchema));
       continue;
     }
     if (classifyLayoutKind(path)) {
-      layoutFiles.push(parseLayoutFile(path, raw, 'memfs', siteSchema));
+      layoutFiles.push(parseLayoutFile(path, raw, 'zenfs', siteSchema));
       continue;
     }
     if (lower.startsWith('data/') && /\.(yaml|yml|json|toml)$/i.test(lower)) {
-      dataFiles.push(parseDataFile(path, raw, 'memfs', siteSchema));
+      dataFiles.push(parseDataFile(path, raw, 'zenfs', siteSchema));
       continue;
     }
-    if ((lower.startsWith('content/') || !path.includes('/')) && /\.(md|markdown)$/i.test(lower)) {
-      files.push(parseHugoFile(raw, path, 'memfs'));
+    const contentPrefix = normPath(siteSchema.contentPath || 'content').toLowerCase();
+    const isNonPageDir = /^(layouts|archetypes|data|static|assets|public|resources|node_modules|\.git|\.github|\.driftwood|themes)\//.test(lower);
+    const isRootDoc = !path.includes('/') && /^(readme|license|changelog|contributing|security|code_of_conduct)\.(md|markdown)$/i.test(lower);
+    const inContentDir = lower.startsWith('content/') || (contentPrefix !== '' && (lower === contentPrefix || lower.startsWith(`${contentPrefix}/`)));
+    if ((inContentDir || (!isNonPageDir && !isRootDoc)) && /\.(md|markdown)$/i.test(lower)) {
+      files.push(parseHugoFile(raw, path, 'zenfs'));
     }
   }
 
@@ -674,7 +699,7 @@ When you are ready, open **Dashboard → Local Changes** to inspect diffs, rever
   const site: ConnectedWebsite = {
     id: `site-${Date.now()}`,
     name: title,
-    description: input.description || 'Static Hugo site in browser memfs',
+    description: input.description || 'Static Hugo site in browser ZenFS',
     theme: input.theme || 'PaperMod',
     hugoVersion: 'v0.145.0 Extended',
     liveUrl: baseURL,

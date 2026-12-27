@@ -13,7 +13,7 @@ import {
   HugoMediaItem, RawFileEntry, SchemaFieldDef, SiteSchemaBundle
 } from './types';
 import {
-  filterCollectionItems, formatBytes, inferDataSchema, isHugoConfigPath, normPath,
+  extractDataSchemaComment, filterCollectionItems, formatBytes, inferDataSchema, isHugoConfigPath, normPath,
   serializeDataContent, slugify, stripSchemaMeta, validateFieldValue
 } from './hugo';
 
@@ -54,8 +54,8 @@ export const DataFileEditorView: React.FC<{
 
   const persistParsed = (nextVal: any) => {
     let serialized = serializeDataContent(nextVal, dataFile.format);
-    const schemaComment = dataFile.raw.match(/^\s*#\s*@schema\s*\{[\s\S]*?\}\s*\r?\n?/);
-    if (schemaComment && dataFile.format !== 'json') serialized = schemaComment[0] + serialized;
+    const schemaComment = dataFile.format !== 'json' ? extractDataSchemaComment(dataFile.raw) : null;
+    if (schemaComment) serialized = schemaComment + serialized;
     else if (dataFile.format === 'json' && dataFile.parsed?._schema) {
       serialized = serializeDataContent({ _schema: dataFile.parsed._schema, ...(Array.isArray(nextVal) ? { items: nextVal } : nextVal) }, 'json');
     }
@@ -83,8 +83,13 @@ export const DataFileEditorView: React.FC<{
             <span>{field.label}</span>
             <Button size="small" type="text" icon={<CopyOutlined />} onClick={() => {
               const snip = `{{< data "${prefixKey}.${field.key}" >}}`;
-              navigator.clipboard.writeText(snip);
-              message.success(`Copied ${snip}`);
+              if (navigator.clipboard?.writeText) {
+                navigator.clipboard.writeText(snip)
+                  .then(() => message.success(`Copied ${snip}`))
+                  .catch(() => message.warning('Clipboard access unavailable in this browser context'));
+              } else {
+                message.info(snip);
+              }
             }} />
           </Flex>
         }
@@ -92,7 +97,7 @@ export const DataFileEditorView: React.FC<{
         help={err || field.description}
       >
         {field.type === 'boolean' ? <Switch checked={Boolean(value)} onChange={onChange} /> :
-          field.type === 'number' ? <InputNumber style={{ width: '100%' }} value={value !== undefined ? Number(value) : undefined} onChange={onChange} /> :
+          field.type === 'number' ? <InputNumber style={{ width: '100%' }} value={value !== undefined && value !== '' && value !== null && !Number.isNaN(Number(value)) ? Number(value) : undefined} onChange={onChange} /> :
           field.type === 'text' ? <TextArea rows={3} value={value !== undefined ? String(value) : ''} onChange={(e) => onChange(e.target.value)} /> :
           field.type === 'select' ? <Select allowClear value={value} onChange={onChange} options={(field.options || []).map((o) => ({ label: o, value: o }))} /> :
           field.type === 'list' ? <Select mode="tags" value={Array.isArray(value) ? value : []} onChange={onChange} /> :
@@ -183,6 +188,44 @@ export const DataFileEditorView: React.FC<{
   );
 };
 
+const MediaPreviewImage: React.FC<{
+  media: HugoMediaItem;
+  style: React.CSSProperties;
+  onResolveMedia?: (item: HugoMediaItem) => Promise<string | null>;
+}> = ({ media, style, onResolveMedia }) => {
+  const [fallbackUrl, setFallbackUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFallbackUrl(null);
+    setFailed(false);
+  }, [media.path, media.url]);
+
+  const src = fallbackUrl || media.url;
+  if (!src || failed) {
+    return (
+      <Flex align="center" justify="center" style={{ ...style, background: 'var(--bg-subdued)', color: 'var(--text-muted)', borderRadius: 6 }}>
+        <Space><PictureOutlined /><span>Preview unavailable</span></Space>
+      </Flex>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={media.name}
+      referrerPolicy="no-referrer"
+      style={style}
+      onError={async () => {
+        if (!fallbackUrl && onResolveMedia) {
+          const dataUrl = await onResolveMedia(media);
+          if (dataUrl) { setFallbackUrl(dataUrl); return; }
+        }
+        setFailed(true);
+      }}
+    />
+  );
+};
+
 /* ==================== UNIFIED COLLECTION & FILE EXPLORER ==================== */
 export const UnifiedExplorer: React.FC<{
   collection: CollectionSchema;
@@ -190,6 +233,7 @@ export const UnifiedExplorer: React.FC<{
   mediaItems: HugoMediaItem[];
   dataFiles: HugoDataFile[];
   layoutFiles: HugoLayoutFile[];
+  allPaths?: string[];
   configRaw: string;
   configPath: string;
   siteSchema: SiteSchemaBundle;
@@ -201,11 +245,12 @@ export const UnifiedExplorer: React.FC<{
   onRenamePath: (oldPath: string, newPath: string) => void;
   onDuplicateFile: (file: HugoFile) => void;
   onCreateFolder: (folderPath: string) => void;
-  onUploadMedia: (filename: string, dataUrl: string) => void;
-  onDeleteMedia: (item: HugoMediaItem) => void;
+  onUploadMedia: (filename: string, dataUrl: string) => Promise<void> | void;
+  onDeleteMedia: (item: HugoMediaItem) => Promise<void> | void;
+  onResolveMedia?: (item: HugoMediaItem) => Promise<string | null>;
 }> = ({
-  collection, files, mediaItems, dataFiles, layoutFiles, configPath, siteSchema,
-  onOpenPage, onOpenData, onCreatePage, onSaveRawFile, onDeletePath, onRenamePath, onDuplicateFile, onCreateFolder, onUploadMedia, onDeleteMedia
+  collection, files, mediaItems, dataFiles, layoutFiles, allPaths, configPath, siteSchema,
+  onOpenPage, onOpenData, onCreatePage, onSaveRawFile, onDeletePath, onRenamePath, onDuplicateFile, onCreateFolder, onUploadMedia, onDeleteMedia, onResolveMedia
 }) => {
   const { message } = App.useApp();
   const [currentDir, setCurrentDir] = useState(normPath(collection.pathPrefix));
@@ -238,6 +283,14 @@ export const UnifiedExplorer: React.FC<{
   const entries: ExplorerEntry[] = useMemo(() => {
     const folders = new Set<string>();
     const items: ExplorerEntry[] = [];
+    const registerFolderFromPath = (path: string) => {
+      const p = normPath(path);
+      if (search.trim()) return;
+      if (currentDir && !p.startsWith(`${currentDir}/`)) return;
+      const rel = currentDir ? p.slice(currentDir.length + 1) : p;
+      const slash = rel.indexOf('/');
+      if (slash > 0) folders.add(currentDir ? `${currentDir}/${rel.slice(0, slash)}` : rel.slice(0, slash));
+    };
     const addRel = (path: string, build: () => ExplorerEntry) => {
       const p = normPath(path);
       if (search.trim()) { if (p.toLowerCase().includes(search.trim().toLowerCase())) items.push(build()); return; }
@@ -250,6 +303,7 @@ export const UnifiedExplorer: React.FC<{
       if (slash > 0) folders.add(currentDir ? `${currentDir}/${rel.slice(0, slash)}` : rel.slice(0, slash));
       else items.push(build());
     };
+    (allPaths || []).forEach((p) => { if (p.endsWith('/.gitkeep')) registerFolderFromPath(p); });
     filtered.pages.forEach((f) => addRel(f.path, () => ({ key: f.path, name: f.frontmatter.title || f.name, path: f.path, kind: 'page', meta: f.frontmatter.layout || (f.type === 'post' ? 'Post' : 'Page'), size: f.size, page: f })));
     filtered.data.forEach((d) => addRel(d.path, () => ({ key: d.path, name: d.schema?.label || d.name, path: d.path, kind: 'data', meta: d.format.toUpperCase(), size: d.size, data: d })));
     filtered.media.forEach((m) => addRel(m.path, () => ({ key: m.path, name: m.name, path: m.path, kind: 'media', meta: 'Image', size: m.size, media: m })));
@@ -257,7 +311,7 @@ export const UnifiedExplorer: React.FC<{
 
     const folderRows: ExplorerEntry[] = Array.from(folders).sort().map((fp) => ({ key: `dir:${fp}`, name: fp.split('/').pop() || fp, path: fp, kind: 'folder', meta: 'Folder', size: 0 }));
     return [...folderRows, ...items];
-  }, [filtered, currentDir, search, configPath]);
+  }, [filtered, allPaths, currentDir, search, configPath]);
 
   const openEntry = (entry: ExplorerEntry) => {
     if (entry.kind === 'folder') setCurrentDir(entry.path);
@@ -291,7 +345,14 @@ export const UnifiedExplorer: React.FC<{
           <Button icon={<FolderAddOutlined />} onClick={() => setNewFolderOpen(true)}>New folder</Button>
           <Upload showUploadList={false} beforeUpload={(file) => {
             const reader = new FileReader();
-            reader.onload = () => { onUploadMedia(`${currentDir || siteSchema.mediaPath || 'static/images'}/${file.name}`, String(reader.result || '')); message.success(`Uploaded ${file.name}`); };
+            reader.onload = async () => {
+              try {
+                await onUploadMedia(`${currentDir || siteSchema.mediaPath || 'static/images'}/${file.name}`, String(reader.result || ''));
+                message.success(`Uploaded ${file.name}`);
+              } catch (err: any) {
+                message.error(err?.message || `Failed uploading ${file.name}`);
+              }
+            };
             reader.readAsDataURL(file);
             return false;
           }}>
@@ -303,9 +364,14 @@ export const UnifiedExplorer: React.FC<{
 
       {entries.length === 0 ? (
         <div className="dw-surface-card" style={{ padding: 40, textAlign: 'center' }}>
-          <Empty description={search ? 'No files match your filter.' : 'This folder is empty.'} image={Empty.PRESENTED_IMAGE_SIMPLE}>
-            <Space>
+          <Empty description={search ? 'No files match your filter.' : 'No files found in this folder.'} image={Empty.PRESENTED_IMAGE_SIMPLE}>
+            <Space wrap>
               {search && <Button onClick={() => setSearch('')}>Clear filter</Button>}
+              {!browseAll && (files.length > 0 || dataFiles.length > 0 || mediaItems.length > 0) && (
+                <Button onClick={() => { setBrowseAll(true); setCurrentDir(''); setSearch(''); }}>
+                  Show all files ({files.length + dataFiles.length + mediaItems.length})
+                </Button>
+              )}
               <Button type="primary" icon={<PlusOutlined />} onClick={() => setNewFileOpen(true)}>Create first file</Button>
             </Space>
           </Empty>
@@ -314,7 +380,7 @@ export const UnifiedExplorer: React.FC<{
         <div className="dw-card-grid">
           {entries.map((entry) => (
             <div key={entry.key} className="dw-surface-card" style={{ padding: 14, cursor: 'pointer' }} onClick={() => openEntry(entry)}>
-              {entry.media && <img src={entry.media.url} alt={entry.name} style={{ width: '100%', height: 120, objectFit: 'cover', borderRadius: 6, marginBottom: 10 }} />}
+              {entry.media && <MediaPreviewImage media={entry.media} onResolveMedia={onResolveMedia} style={{ width: '100%', height: 120, objectFit: 'cover', borderRadius: 6, marginBottom: 10 }} />}
               <Flex justify="space-between" align="center">
                 <Space>
                   {entry.kind === 'folder' ? <FolderOutlined /> : entry.kind === 'data' ? <DatabaseOutlined /> : entry.kind === 'media' ? <PictureOutlined /> : <FileMarkdownOutlined />}
@@ -417,7 +483,7 @@ export const UnifiedExplorer: React.FC<{
       </Modal>
 
       <Modal title={previewMedia?.name} open={Boolean(previewMedia)} onCancel={() => setPreviewMedia(null)} footer={null}>
-        {previewMedia && <Space orientation="vertical" style={{ width: '100%' }}><img src={previewMedia.url} alt={previewMedia.name} style={{ width: '100%', maxHeight: 360, objectFit: 'contain' }} /><Input readOnly className="dw-mono" value={`/${previewMedia.path.replace(/^(static|assets)\//, '')}`} /></Space>}
+        {previewMedia && <Space orientation="vertical" style={{ width: '100%' }}><MediaPreviewImage media={previewMedia} onResolveMedia={onResolveMedia} style={{ width: '100%', maxHeight: 360, objectFit: 'contain' }} /><Input readOnly className="dw-mono" value={`/${previewMedia.path.replace(/^(static|assets)\//, '')}`} /></Space>}
       </Modal>
     </div>
   );

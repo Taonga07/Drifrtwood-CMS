@@ -20,6 +20,7 @@ const ACTIVE_SITE_LS_KEY = 'driftwood_active_site_v2';
 
 const TEXT_EXT_RE = /\.(md|markdown|yaml|yml|toml|json|html|htm|css|js|ts|txt|xml|svg)$/i;
 const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|svg|avif|ico)$/i;
+const encPathSegs = (p: string) => normPath(p).split('/').filter(Boolean).map(encodeURIComponent).join('/');
 
 function encodeBase64Utf8(str: string): string {
   const bytes = new TextEncoder().encode(str);
@@ -158,12 +159,13 @@ export class GitHubClient {
           path: p,
           sha: item.sha!,
           size: item.size || 0,
-          url: `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(branch)}/${p}`
+          url: `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encPathSegs(branch)}/${encPathSegs(p)}`
         });
       }
       const isUsefulText =
         p === '.driftwood/schemas.json' ||
         /^(hugo|config)\.(toml|yaml|yml|json)$/i.test(p) ||
+        /^config\/.+\.(toml|yaml|yml|json)$/i.test(p) ||
         ((p.startsWith('content/') ||
           p.startsWith('data/') ||
           p.startsWith('layouts/') ||
@@ -223,7 +225,8 @@ export class GitHubClient {
     path: string,
     base64OrDataUrl: string,
     message: string,
-    branch: string
+    branch: string,
+    existingSha?: string
   ): Promise<HugoMediaItem> {
     const cleanB64 = base64OrDataUrl.includes(',') ? base64OrDataUrl.split(',')[1] : base64OrDataUrl;
     const cleanPath = normPath(path);
@@ -234,6 +237,7 @@ export class GitHubClient {
       message,
       content: cleanB64,
       branch,
+      ...(existingSha && !existingSha.startsWith('local-') && !existingSha.startsWith('fs-') ? { sha: existingSha } : {}),
       committer: this.author.email ? { name: this.author.name, email: this.author.email } : undefined
     });
     return {
@@ -243,7 +247,7 @@ export class GitHubClient {
       size: Math.round(cleanB64.length * 0.75),
       url: base64OrDataUrl.startsWith('data:')
         ? base64OrDataUrl
-        : `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(branch)}/${cleanPath}`
+        : `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encPathSegs(branch)}/${encPathSegs(cleanPath)}`
     };
   }
 
