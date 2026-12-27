@@ -27,6 +27,12 @@ export async function load(site, branch, at) {
 
   const file = files['.driftwood/schemas.json']
   const schema = file ? JSON.parse(await blob(site, file)) : {}
+  return { site, branch, at, branches, commits, files, schema: withDefaults(schema) }
+}
+
+export const SCHEMA_PATH = '.driftwood/schemas.json'
+
+export function withDefaults(schema) {
   schema.contentPath ||= 'content'
   if (!schema.collections?.length)
     schema.collections = [
@@ -35,7 +41,7 @@ export async function load(site, branch, at) {
     ]
   if (!schema.dashboardWidgets?.length)
     schema.dashboardWidgets = schema.collections.map((c) => ({ title: c.label, collectionId: c.id }))
-  return { site, branch, at, branches, commits, files, schema }
+  return schema
 }
 
 export async function commit({ site, branch }, drafts, paths, message) {

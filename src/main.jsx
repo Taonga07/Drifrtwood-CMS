@@ -19,7 +19,8 @@ import yaml from 'js-yaml'
 import * as toml from 'smol-toml'
 import Editor from './Editor'
 import { Field, Schemas } from './Shortcode'
-import { blob, commit, get, load, set } from './store'
+import { SCHEMA_PATH, blob, commit, get, load, set, withDefaults } from './store'
+import SchemaEditor from './SchemaEditor'
 import './style.css'
 
 const go = (hash) => (location.hash = hash)
@@ -55,7 +56,9 @@ function Page({ path, repo, drafts, save }) {
     const meta = (doc.mark === '+++' ? toml.stringify(doc.meta) : yaml.dump(doc.meta)).trim()
     save(path, `${doc.mark}\n${meta}\n${doc.mark}\n\n${doc.body}\n`)
   }
-  const fields = repo.schema.collections.find((c) => path.startsWith(c.pathPrefix + '/'))?.fields || []
+  const fields = repo.schema.collections
+    .filter((c) => path.startsWith(c.pathPrefix + '/'))
+    .sort((a, b) => b.pathPrefix.length - a.pathPrefix.length)[0]?.fields || []
   const data = Object.keys(repo.files).flatMap((p) => p.match(/^data\/(.+)\.(ya?ml|toml|json)$/)?.[1] || [])
   return (
     <>
@@ -134,9 +137,15 @@ function App() {
   const [token, setToken] = useState(get('token'))
   const [sites, setSites] = useState(get('sites', []))
   const [target, setTarget] = useState({ site: get('site', sites[0]?.repo) })
-  const [repo, setRepo] = useState()
+  const [loaded, setRepo] = useState()
   const [drafts, setDrafts] = useState({})
   const [hash, setHash] = useState(location.hash)
+  // an uncommitted schema draft takes effect straight away
+  const draft = !loaded?.at && drafts[SCHEMA_PATH]
+  let repo = loaded
+  try {
+    if (loaded && draft) repo = { ...loaded, schema: withDefaults(JSON.parse(draft)) }
+  } catch {} // half-typed JSON: keep the committed schema
   const key = repo && `drafts.${repo.site}.${repo.branch}`
   const fail = (e) => message.error(e.message)
 
@@ -239,6 +248,21 @@ function App() {
       </Form>
     )
   else if (!repo) page = 'Loading'
+  else if (view === 'schemas')
+    page = repo.at ? (
+      'Switch back to a branch to edit schemas.'
+    ) : (
+      <SchemaEditor
+        key={key}
+        schema={repo.schema}
+        files={repo.files}
+        read={(sha) => blob(repo.site, sha)}
+        onSave={(schema) => {
+          save(SCHEMA_PATH, JSON.stringify(schema, null, 2) + '\n')
+          message.success('Saved. Commit it from the dashboard.')
+        }}
+      />
+    )
   else if (view === 'edit')
     page = (
       <Page
@@ -338,13 +362,14 @@ function App() {
           {repo && (
             <Layout.Sider breakpoint="md" collapsedWidth={0} theme={dark ? 'dark' : 'light'}>
               <Menu
-                selectedKeys={[arg || view]}
-                onClick={({ key }) => go(key === 'dash' ? key : 'col/' + key)}
+                selectedKeys={[view === 'schemas' ? '_schemas' : arg || view]}
+                onClick={({ key }) => go(key === 'dash' || key === '_schemas' ? key.replace('_', '') : 'col/' + key)}
                 items={[
                   { key: 'dash', label: 'Dashboard' },
                   ...repo.schema.collections
                     .filter((c) => c.visible !== false)
                     .map((c) => ({ key: c.id, label: c.label })),
+                  { key: '_schemas', label: 'Schemas' },
                 ]}
               />
             </Layout.Sider>
