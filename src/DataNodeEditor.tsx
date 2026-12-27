@@ -11,7 +11,8 @@ export const NEW_TYPE_VALUES: Record<string, any> = {
 
 export function cloneShape(val: any): any {
   if (Array.isArray(val)) return []
-  if (val && typeof val === 'object') return Object.fromEntries(Object.entries(val).map(([k, v]) => [k, cloneShape(v)]))
+  if (val && typeof val === 'object')
+    return Object.fromEntries(Object.entries(val).map(([k, v]) => [k, cloneShape(v)]))
   if (typeof val === 'number') return 0
   if (typeof val === 'boolean') return false
   return ''
@@ -67,10 +68,34 @@ export function DataNodeEditor({
                 )}
                 {!readOnly && (
                   <div className="block-actions">
-                    <Button type="text" size="small" disabled={i === 0} onClick={() => move(i, -1)}>↑</Button>
-                    <Button type="text" size="small" disabled={i === value.length - 1} onClick={() => move(i, 1)}>↓</Button>
-                    <Button type="text" size="small" onClick={() => onChange([...value.slice(0, i + 1), structuredClone(item), ...value.slice(i + 1)])}>⧉</Button>
-                    <Button type="text" size="small" danger onClick={() => onChange(value.filter((_, idx) => idx !== i))}>×</Button>
+                    <Button type="text" size="small" disabled={i === 0} onClick={() => move(i, -1)}>
+                      ↑
+                    </Button>
+                    <Button
+                      type="text"
+                      size="small"
+                      disabled={i === value.length - 1}
+                      onClick={() => move(i, 1)}
+                    >
+                      ↓
+                    </Button>
+                    <Button
+                      type="text"
+                      size="small"
+                      onClick={() =>
+                        onChange([...value.slice(0, i + 1), structuredClone(item), ...value.slice(i + 1)])
+                      }
+                    >
+                      ⧉
+                    </Button>
+                    <Button
+                      type="text"
+                      size="small"
+                      danger
+                      onClick={() => onChange(value.filter((_, idx) => idx !== i))}
+                    >
+                      ×
+                    </Button>
                   </div>
                 )}
               </div>
@@ -94,7 +119,9 @@ export function DataNodeEditor({
         {!readOnly && (
           <div className="toolbar-row" style={{ marginTop: 6 }}>
             {value.length > 0 && (
-              <Button size="small" onClick={() => addItem('clone')}>+ Add item</Button>
+              <Button size="small" onClick={() => addItem('clone')}>
+                + Add item
+              </Button>
             )}
             <Select
               size="small"
@@ -103,7 +130,9 @@ export function DataNodeEditor({
               style={{ width: 100 }}
               options={Object.keys(NEW_TYPE_VALUES).map((k) => ({ value: k, label: k }))}
             />
-            <Button size="small" onClick={() => addItem(newType)}>+ Add {newType}</Button>
+            <Button size="small" onClick={() => addItem(newType)}>
+              + Add {newType}
+            </Button>
           </div>
         )}
       </div>
@@ -199,7 +228,9 @@ export function DataNodeEditor({
               style={{ width: 100 }}
               options={Object.keys(NEW_TYPE_VALUES).map((k) => ({ value: k, label: k }))}
             />
-            <Button size="small" disabled={!newKey.trim()} onClick={addKey}>+ Add</Button>
+            <Button size="small" disabled={!newKey.trim()} onClick={addKey}>
+              + Add
+            </Button>
           </div>
         )}
       </div>
@@ -210,10 +241,26 @@ export function DataNodeEditor({
     return <Switch size="small" disabled={readOnly} checked={value} onChange={onChange} />
   }
   if (typeof value === 'number') {
-    return <InputNumber size="small" disabled={readOnly} value={value} onChange={(v) => onChange(v ?? 0)} style={{ width: '100%' }} />
+    return (
+      <InputNumber
+        size="small"
+        disabled={readOnly}
+        value={value}
+        onChange={(v) => onChange(v ?? 0)}
+        style={{ width: '100%' }}
+      />
+    )
   }
   if (typeof value === 'string' && value.includes('\n')) {
-    return <Input.TextArea size="small" autoSize={{ minRows: 2 }} disabled={readOnly} value={value} onChange={(e) => onChange(e.target.value)} />
+    return (
+      <Input.TextArea
+        size="small"
+        autoSize={{ minRows: 2 }}
+        disabled={readOnly}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    )
   }
   return (
     <Input
@@ -225,4 +272,3 @@ export function DataNodeEditor({
     />
   )
 }
-

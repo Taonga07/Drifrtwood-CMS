@@ -2,7 +2,14 @@ import { isLayout } from './schema'
 // GitHub access, local drafts with base SHA tracking, and CMS config defaults
 import yaml from 'js-yaml'
 import * as toml from 'smol-toml'
-import type { CmsConfig, DraftBucket, FrontmatterFormat, GitHubBranch, GitHubCommit, RepoState } from './types'
+import type {
+  CmsConfig,
+  DraftBucket,
+  FrontmatterFormat,
+  GitHubBranch,
+  GitHubCommit,
+  RepoState,
+} from './types'
 
 export const SCHEMA_PATH = '.driftwood/schemas.json'
 
@@ -20,7 +27,13 @@ export const set = (k: string, v: unknown) => localStorage.setItem('dw.' + k, JS
 
 export function loadBucket(key: string): DraftBucket {
   const raw = get<Record<string, string> | DraftBucket>(`drafts.${key}`, {})
-  if (raw && typeof raw === 'object' && 'drafts' in raw && typeof raw.drafts === 'object' && raw.drafts !== null) {
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    'drafts' in raw &&
+    typeof raw.drafts === 'object' &&
+    raw.drafts !== null
+  ) {
     const drafts = raw.drafts as Record<string, string>
     const staged = Array.isArray(raw.staged) ? raw.staged.filter((p) => p in drafts) : []
     return { drafts, baseShas: (raw.baseShas as Record<string, string | null>) || {}, staged }
@@ -39,7 +52,12 @@ export function saveBucket(key: string, bucket: DraftBucket): DraftBucket {
   return clean
 }
 
-async function api<T = any>(site: string, path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {
+async function api<T = any>(
+  site: string,
+  path: string,
+  body?: unknown,
+  method = body ? 'POST' : 'GET',
+): Promise<T> {
   const res = await fetch(`https://api.github.com/repos/${site}${path}`, {
     method,
     cache: 'no-store',
@@ -56,11 +74,27 @@ async function api<T = any>(site: string, path: string, body?: unknown, method =
   return res.json()
 }
 
+let active = 0
+const waiting: (() => void)[] = []
+// GitHub rate-limits bursts, and some screens ask for hundreds of files
+async function queued<T>(task: () => Promise<T>) {
+  while (active >= 8) await new Promise<void>((next) => waiting.push(next))
+  active++
+  try {
+    return await task()
+  } finally {
+    active--
+    waiting.shift()?.()
+  }
+}
+
 export async function blob(site: string, sha: string): Promise<string> {
   const cacheKey = `${site}:${sha}`
   if (blobCache.has(cacheKey)) return blobCache.get(cacheKey)!
-  const { content } = await api<{ content: string }>(site, '/git/blobs/' + sha)
-  const text = new TextDecoder().decode(Uint8Array.from(atob(content.replace(/\n/g, '')), (c) => c.charCodeAt(0)))
+  const { content } = await queued(() => api<{ content: string }>(site, '/git/blobs/' + sha))
+  const text = new TextDecoder().decode(
+    Uint8Array.from(atob(content.replace(/\n/g, '')), (c) => c.charCodeAt(0)),
+  )
   blobCache.set(cacheKey, text)
   return text
 }
@@ -105,11 +139,13 @@ export async function load(site: string, branch?: string, at?: string): Promise<
     const info = await api<{ default_branch: string }>(site, '')
     branch = info.default_branch
   }
-  const commits = await api<GitHubCommit[]>(site, '/commits?per_page=20&sha=' + encodeURIComponent(branch))
-  const { tree } = await api<{ tree: { path: string; type: string; sha: string; size?: number }[] }>(
-    site,
-    `/git/trees/${encodeURIComponent(at || branch)}?recursive=1`,
-  )
+  const [commits, { tree }] = await Promise.all([
+    api<GitHubCommit[]>(site, '/commits?per_page=20&sha=' + encodeURIComponent(branch)),
+    api<{ tree: { path: string; type: string; sha: string; size?: number }[] }>(
+      site,
+      `/git/trees/${encodeURIComponent(at || branch)}?recursive=1`,
+    ),
+  ])
   const files: Record<string, string> = {}
   const sizes: Record<string, number> = {}
   for (const f of tree) {
@@ -126,7 +162,11 @@ export async function load(site: string, branch?: string, at?: string): Promise<
     } catch {}
   }
   const layouts = Object.fromEntries(
-    await Promise.all(Object.keys(files).filter(isLayout).map(async (p) => [p, await blob(site, files[p])])),
+    await Promise.all(
+      Object.keys(files)
+        .filter(isLayout)
+        .map(async (p) => [p, await blob(site, files[p])]),
+    ),
   )
   return { site, branch, at, branches, commits, files, sizes, layouts, schema: withDefaults(schema) }
 }
@@ -137,7 +177,10 @@ export async function commit(
   paths: string[],
   message: string,
 ): Promise<string> {
-  const { object } = await api<{ object: { sha: string } }>(repo.site, '/git/ref/heads/' + encodeURIComponent(repo.branch))
+  const { object } = await api<{ object: { sha: string } }>(
+    repo.site,
+    '/git/ref/heads/' + encodeURIComponent(repo.branch),
+  )
   const parent = await api<{ tree: { sha: string } }>(repo.site, '/git/commits/' + object.sha)
   const tree = await api<{ sha: string }>(repo.site, '/git/trees', {
     base_tree: parent.tree.sha,
@@ -152,7 +195,10 @@ export async function commit(
   return next.sha
 }
 
-export function splitFrontmatter(source: string, fallback: FrontmatterFormat = 'yaml'): {
+export function splitFrontmatter(
+  source: string,
+  fallback: FrontmatterFormat = 'yaml',
+): {
   format: FrontmatterFormat
   meta: Record<string, any>
   body: string
@@ -182,7 +228,11 @@ export function splitFrontmatter(source: string, fallback: FrontmatterFormat = '
   return { format: fallback, meta: {}, body: source.trim() }
 }
 
-export function joinFrontmatter(meta: Record<string, any>, body: string, format: FrontmatterFormat = 'yaml'): string {
+export function joinFrontmatter(
+  meta: Record<string, any>,
+  body: string,
+  format: FrontmatterFormat = 'yaml',
+): string {
   const cleanMeta = Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined))
   if (format === 'toml') {
     const raw = toml.stringify(cleanMeta).trim()
@@ -202,7 +252,10 @@ export function detectDataFormat(path: string): FrontmatterFormat | null {
   return null
 }
 
-export function parseDataFile(source: string, format: FrontmatterFormat): { value: any; error: string | null } {
+export function parseDataFile(
+  source: string,
+  format: FrontmatterFormat,
+): { value: any; error: string | null } {
   if (!source.trim()) return { value: format === 'toml' ? {} : {}, error: null }
   try {
     if (format === 'json') return { value: JSON.parse(source), error: null }
@@ -216,7 +269,12 @@ export function parseDataFile(source: string, format: FrontmatterFormat): { valu
 
 export function stringifyDataFile(value: any, format: FrontmatterFormat): string {
   if (format === 'json') return JSON.stringify(value ?? {}, null, 2) + '\n'
-  if (format === 'toml') return toml.stringify(value && typeof value === 'object' && !Array.isArray(value) ? value : { items: value }).trim() + '\n'
+  if (format === 'toml')
+    return (
+      toml
+        .stringify(value && typeof value === 'object' && !Array.isArray(value) ? value : { items: value })
+        .trim() + '\n'
+    )
   return yaml.dump(value ?? {}, { lineWidth: -1 }).trim() + '\n'
 }
 

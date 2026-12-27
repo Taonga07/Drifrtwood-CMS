@@ -6,11 +6,12 @@
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
     "strict": false,
+    "noUnusedLocals": true,
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
     "esModuleInterop": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "css.d.ts"]
+  "include": ["src"]
 }

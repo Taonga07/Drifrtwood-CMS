@@ -1,5 +1,17 @@
 import { createContext, useContext, useState } from 'react'
-import { Button, Dropdown, Input, InputNumber, Select, Switch, Collapse, Menu, Segmented, Steps, Tabs } from 'antd'
+import {
+  Button,
+  Dropdown,
+  Input,
+  InputNumber,
+  Select,
+  Switch,
+  Collapse,
+  Menu,
+  Segmented,
+  Steps,
+  Tabs,
+} from 'antd'
 import {
   $createParagraphNode,
   $getNodeByKey,
@@ -60,7 +72,11 @@ export function Field({
     )
   }
   if (field.type === 'list') {
-    const arr = Array.isArray(value) ? value : typeof value === 'string' && value ? value.split(',').map((s) => s.trim()) : []
+    const arr = Array.isArray(value)
+      ? value
+      : typeof value === 'string' && value
+        ? value.split(',').map((s) => s.trim())
+        : []
     return (
       <Select
         mode="tags"
@@ -146,16 +162,32 @@ function Children({ layout = 'list', items }: { layout?: string; items: any[] })
   const current = items.find((i) => i.key === active) || items[0]
   if (layout === 'tabs') return <Tabs items={items} />
   if (layout === 'collapse') return <Collapse items={items} />
-  if (layout === 'list' || !current) return <>{items.map((i) => <div key={i.key}>{i.children}</div>)}</>
+  if (layout === 'list' || !current)
+    return (
+      <>
+        {items.map((i) => (
+          <div key={i.key}>{i.children}</div>
+        ))}
+      </>
+    )
   const options = items.map((i) => ({ key: i.key, value: i.key, label: i.label }))
   return (
     <>
       {layout === 'steps' && (
-        <Steps size="small" current={items.indexOf(current)} items={items.map((i) => ({ title: i.label }))}
-          onChange={(n) => setActive(items[n].key)} />
+        <Steps
+          size="small"
+          current={items.indexOf(current)}
+          items={items.map((i) => ({ title: i.label }))}
+          onChange={(n) => setActive(items[n].key)}
+        />
       )}
       {layout === 'menu' && (
-        <Menu mode="horizontal" items={options} selectedKeys={[current.key]} onClick={(e) => setActive(e.key)} />
+        <Menu
+          mode="horizontal"
+          items={options}
+          selectedKeys={[current.key]}
+          onClick={(e) => setActive(e.key)}
+        />
       )}
       {layout === 'segmented' && <Segmented options={options} value={current.key} onChange={setActive} />}
       <div key={current.key}>{current.children}</div>
@@ -225,12 +257,18 @@ function InlineShortcodeForm({
             <div className="block-actions">
               {onMove && (
                 <>
-                  <Button type="text" size="small" title="Move up" onClick={() => onMove(-1)}>↑</Button>
-                  <Button type="text" size="small" title="Move down" onClick={() => onMove(1)}>↓</Button>
+                  <Button type="text" size="small" title="Move up" onClick={() => onMove(-1)}>
+                    ↑
+                  </Button>
+                  <Button type="text" size="small" title="Move down" onClick={() => onMove(1)}>
+                    ↓
+                  </Button>
                 </>
               )}
               {onRemove && (
-                <Button type="text" size="small" danger title="Remove" onClick={onRemove}>×</Button>
+                <Button type="text" size="small" danger title="Remove" onClick={onRemove}>
+                  ×
+                </Button>
               )}
             </div>
           )}
@@ -249,7 +287,12 @@ function InlineShortcodeForm({
                       {f.label || f.key}
                       {f.required && ' *'}
                     </span>
-                    <Field field={f} value={val} disabled={readOnly} onChange={(v) => updateParam(f.key, v)} />
+                    <Field
+                      field={f}
+                      value={val}
+                      disabled={readOnly}
+                      onChange={(v) => updateParam(f.key, v)}
+                    />
                     {err && <span className="sc-err">{err}</span>}
                   </label>
                 )
@@ -274,56 +317,79 @@ function InlineShortcodeForm({
           {node.close && (
             <div className="sc-kids">
               <div className="nested-label">Inner content</div>
-              <Children layout={schemas[node.name]?.display} items={node.kids.map((kid, i) => wrap(kid, i,
-                typeof kid === 'string' ? (
-                  kid.trim() === '' && node.kids.length > 1 ? null : (
-                    <div className="sc-kid-row" key={i}>
-                      <Input.TextArea
-                        autoSize={{ minRows: 1 }}
-                        value={kid}
-                        readOnly={readOnly}
-                        placeholder="Markdown or text inside shortcode"
-                        onChange={(e) => {
-                          node.kids[i] = e.target.value
-                          onMutate()
-                        }}
-                      />
-                      {!readOnly && (
-                        <div className="block-actions">
-                          <Button type="text" size="small" title="Move up" onClick={() => moveKid(i, -1)}>↑</Button>
-                          <Button type="text" size="small" title="Move down" onClick={() => moveKid(i, 1)}>↓</Button>
-                          <Button
-                            type="text"
-                            size="small"
-                            danger
-                            title="Remove"
-                            onClick={() => {
-                              node.kids.splice(i, 1)
-                              onMutate()
-                            }}
-                          >
-                            ×
-                          </Button>
-                        </div>
-                      )}
-                    </div>
+              <Children
+                layout={schemas[node.name]?.display}
+                items={node.kids
+                  .map((kid, i) =>
+                    wrap(
+                      kid,
+                      i,
+                      typeof kid === 'string' ? (
+                        kid.trim() === '' && node.kids.length > 1 ? null : (
+                          <div className="sc-kid-row" key={i}>
+                            <Input.TextArea
+                              autoSize={{ minRows: 1 }}
+                              value={kid}
+                              readOnly={readOnly}
+                              placeholder="Markdown or text inside shortcode"
+                              onChange={(e) => {
+                                node.kids[i] = e.target.value
+                                onMutate()
+                              }}
+                            />
+                            {!readOnly && (
+                              <div className="block-actions">
+                                <Button
+                                  type="text"
+                                  size="small"
+                                  title="Move up"
+                                  onClick={() => moveKid(i, -1)}
+                                >
+                                  ↑
+                                </Button>
+                                <Button
+                                  type="text"
+                                  size="small"
+                                  title="Move down"
+                                  onClick={() => moveKid(i, 1)}
+                                >
+                                  ↓
+                                </Button>
+                                <Button
+                                  type="text"
+                                  size="small"
+                                  danger
+                                  title="Remove"
+                                  onClick={() => {
+                                    node.kids.splice(i, 1)
+                                    onMutate()
+                                  }}
+                                >
+                                  ×
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      ) : (
+                        <InlineShortcodeForm
+                          key={kid.id}
+                          node={kid}
+                          schemas={schemas}
+                          readOnly={readOnly}
+                          nested
+                          onMutate={onMutate}
+                          onMove={(dir) => moveKid(i, dir)}
+                          onRemove={() => {
+                            node.kids.splice(i, 1)
+                            onMutate()
+                          }}
+                        />
+                      ),
+                    ),
                   )
-                ) : (
-                  <InlineShortcodeForm
-                    key={kid.id}
-                    node={kid}
-                    schemas={schemas}
-                    readOnly={readOnly}
-                    nested
-                    onMutate={onMutate}
-                    onMove={(dir) => moveKid(i, dir)}
-                    onRemove={() => {
-                      node.kids.splice(i, 1)
-                      onMutate()
-                    }}
-                  />
-                ),
-              )).filter(Boolean)} />
+                  .filter(Boolean)}
+              />
               {!readOnly && (
                 <Dropdown
                   trigger={['click']}
@@ -333,7 +399,11 @@ function InlineShortcodeForm({
                       ...Object.keys(schemas).map((k) => ({ key: k, label: k })),
                     ],
                     onClick: ({ key }) => {
-                      node.kids.push('\n', key === '__text' ? 'Content here' : create(key, schemas[key]), '\n')
+                      node.kids.push(
+                        '\n',
+                        key === '__text' ? 'Content here' : create(key, schemas[key]),
+                        '\n',
+                      )
                       onMutate()
                     },
                   }}
@@ -409,8 +479,7 @@ function Block({ source, nodeKey }: { source: string; nodeKey: NodeKey }) {
     <div className="block-card-inline" contentEditable={false}>
       <div className="block-head">
         <button type="button" className="sc-toggle" onClick={() => setExpanded(!expanded)}>
-          {expanded ? '▾' : '▸'}{' '}
-          <span className="block-name">{isRawText ? 'Raw block' : top.name}</span>
+          {expanded ? '▾' : '▸'} <span className="block-name">{isRawText ? 'Raw block' : top.name}</span>
           {!expanded && summary && <span className="block-inline-sum"> · {summary}</span>}
         </button>
         <div className="block-actions">
@@ -428,16 +497,24 @@ function Block({ source, nodeKey }: { source: string; nodeKey: NodeKey }) {
           )}
           {!readOnly && (
             <>
-              <Button type="text" size="small" title="Move up" onClick={() => moveBlock(-1)}>↑</Button>
-              <Button type="text" size="small" title="Move down" onClick={() => moveBlock(1)}>↓</Button>
-              <Button type="text" size="small" title="Duplicate" onClick={duplicateBlock}>⧉</Button>
-              <Button type="text" size="small" danger title="Delete block" onClick={removeBlock}>Delete</Button>
+              <Button type="text" size="small" title="Move up" onClick={() => moveBlock(-1)}>
+                ↑
+              </Button>
+              <Button type="text" size="small" title="Move down" onClick={() => moveBlock(1)}>
+                ↓
+              </Button>
+              <Button type="text" size="small" title="Duplicate" onClick={duplicateBlock}>
+                ⧉
+              </Button>
+              <Button type="text" size="small" danger title="Delete block" onClick={removeBlock}>
+                Delete
+              </Button>
             </>
           )}
         </div>
       </div>
-      {expanded && (
-        isRawText || rawMode ? (
+      {expanded &&
+        (isRawText || rawMode ? (
           <Input.TextArea
             className="block-raw"
             autoSize={{ minRows: 2 }}
@@ -457,8 +534,7 @@ function Block({ source, nodeKey }: { source: string; nodeKey: NodeKey }) {
           />
         ) : (
           <InlineShortcodeForm node={top} schemas={schemas} readOnly={readOnly} onMutate={saveAst} />
-        )
-      )}
+        ))}
     </div>
   )
 }

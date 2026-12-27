@@ -6,4 +6,3 @@ export const link = (p: string) => (
 )
 export const fmtBytes = (n?: number) => (n == null ? '' : n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`)
 export const extOf = (p: string) => p.match(/\.[^./]+$/)?.[0].toLowerCase() || ''
-

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Empty, Input, Select, Table } from 'antd'
-import { blob, detectDataFormat, get, set, splitFrontmatter } from './store'
+import { blob, detectDataFormat, splitFrontmatter } from './store'
 import type { RepoState } from './types'
 import { fmtBytes, extOf } from './shared'
 
@@ -139,11 +139,26 @@ export function FileFinder({
     return out.sort((a, b) => {
       if (sortBy === 'name') return (a.split('/').pop() || a).localeCompare(b.split('/').pop() || b)
       if (sortBy === 'size') return (repo.sizes[b] || 0) - (repo.sizes[a] || 0)
-      if (sortBy === 'title') return String(metaMap[a]?.title || a).localeCompare(String(metaMap[b]?.title || b))
-      if (sortBy === 'date') return String(metaMap[b]?.date || '').localeCompare(String(metaMap[a]?.date || ''))
+      if (sortBy === 'title')
+        return String(metaMap[a]?.title || a).localeCompare(String(metaMap[b]?.title || b))
+      if (sortBy === 'date')
+        return String(metaMap[b]?.date || '').localeCompare(String(metaMap[a]?.date || ''))
       return a.localeCompare(b)
     })
-  }, [paths, query, useRegex, extFilter, statusFilter, sortBy, fmKey, fmOp, fmVal, metaMap, drafts, repo.sizes])
+  }, [
+    paths,
+    query,
+    useRegex,
+    extFilter,
+    statusFilter,
+    sortBy,
+    fmKey,
+    fmOp,
+    fmVal,
+    metaMap,
+    drafts,
+    repo.sizes,
+  ])
 
   const resetFilters = () => {
     setQuery('')
@@ -178,7 +193,11 @@ export function FileFinder({
             onChange={(e) => setQuery(e.target.value)}
             status={regexError ? 'error' : undefined}
           />
-          <Button type={useRegex ? 'primary' : 'default'} onClick={() => setUseRegex(!useRegex)} title="Toggle regex search">
+          <Button
+            type={useRegex ? 'primary' : 'default'}
+            onClick={() => setUseRegex(!useRegex)}
+            title="Toggle regex search"
+          >
             .*
           </Button>
           <Select
@@ -260,7 +279,9 @@ export function FileFinder({
         <Table
           rowKey="path"
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          locale={{ emptyText: <Empty description="No matching files" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
+          locale={{
+            emptyText: <Empty description="No matching files" image={Empty.PRESENTED_IMAGE_SIMPLE} />,
+          }}
           key={hasFilter ? 'filtered' : 'all'}
           expandable={{ defaultExpandAllRows: !!hasFilter }}
           dataSource={byFolder(filtered)}
@@ -296,17 +317,17 @@ export function FileFinder({
               align: 'right',
               render: (_, r: { path: string }) =>
                 !r.path.endsWith('/') && (
-                <div className="toolbar-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                  {(r.path.endsWith('.md') || detectDataFormat(r.path)) && (
-                    <Button size="small" href={`#edit/${encodeURIComponent(r.path)}`}>
-                      GUI
+                  <div className="toolbar-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                    {(r.path.endsWith('.md') || detectDataFormat(r.path)) && (
+                      <Button size="small" href={`#edit/${encodeURIComponent(r.path)}`}>
+                        GUI
+                      </Button>
+                    )}
+                    <Button size="small" type="text" href={`#raw/${encodeURIComponent(r.path)}`}>
+                      Raw
                     </Button>
-                  )}
-                  <Button size="small" type="text" href={`#raw/${encodeURIComponent(r.path)}`}>
-                    Raw
-                  </Button>
-                </div>
-              ),
+                  </div>
+                ),
             },
           ]}
         />

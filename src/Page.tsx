@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, lazy } from 'react'
 import { App as AntApp, Button, Form, Input, Segmented, Spin } from 'antd'
-import Editor from './Editor'
+const Editor = lazy(() => import('./Editor'))
 import { Field } from './Shortcode'
-import { blob, detectDataFormat, joinFrontmatter, parseDataFile, splitFrontmatter, stringifyDataFile } from './store'
+import {
+  blob,
+  detectDataFormat,
+  joinFrontmatter,
+  parseDataFile,
+  splitFrontmatter,
+  stringifyDataFile,
+} from './store'
 import type { EditorMode, RepoState } from './types'
 import { DataNodeEditor } from './DataNodeEditor'
 import { go } from './shared'
@@ -29,7 +36,12 @@ export function Page({
     !hasGui ? 'raw' : initialMode || repo.schema.defaultEditorMode || 'gui',
   )
   const [dirty, setDirty] = useState(false)
-  const docRef = useRef<{ format: 'yaml' | 'toml' | 'json'; meta: Record<string, any>; body: string; start: string } | null>(null)
+  const docRef = useRef<{
+    format: 'yaml' | 'toml' | 'json'
+    meta: Record<string, any>
+    body: string
+    start: string
+  } | null>(null)
   const rawRef = useRef<string>('')
 
   useEffect(() => {
@@ -83,7 +95,10 @@ export function Page({
   const header = (
     <div className="editor-bar">
       <div className="toolbar-row">
-        <a href="#dash" onClick={(e) => (e.preventDefault(), history.length > 1 ? history.back() : go('dash'))}>
+        <a
+          href="#dash"
+          onClick={(e) => (e.preventDefault(), history.length > 1 ? history.back() : go('dash'))}
+        >
           ← Back
         </a>
         <span className="editor-path">{path}</span>
@@ -122,7 +137,11 @@ export function Page({
     return (
       <div className="container">
         {header}
-        {syntaxErr && <div className="sc-err" style={{ marginBottom: 8 }}>{syntaxErr}</div>}
+        {syntaxErr && (
+          <div className="sc-err" style={{ marginBottom: 8 }}>
+            {syntaxErr}
+          </div>
+        )}
         <Input.TextArea
           className="raw-code"
           autoSize={{ minRows: 18 }}
@@ -143,11 +162,15 @@ export function Page({
           <div className="schema-card-head" style={{ marginBottom: 14 }}>
             <span className="mono muted">{dataFormat.toUpperCase()} data editor</span>
             {parsed.error && (
-              <Button size="small" onClick={() => setMode('raw')}>Fix syntax in Raw</Button>
+              <Button size="small" onClick={() => setMode('raw')}>
+                Fix syntax in Raw
+              </Button>
             )}
           </div>
           {parsed.error ? (
-            <div className="sc-err">Cannot parse {dataFormat.toUpperCase()}: {parsed.error}</div>
+            <div className="sc-err">
+              Cannot parse {dataFormat.toUpperCase()}: {parsed.error}
+            </div>
           ) : (
             <DataNodeEditor
               value={parsed.value}
@@ -213,4 +236,3 @@ export function Page({
     </div>
   )
 }
-

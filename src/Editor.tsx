@@ -28,7 +28,12 @@ import { LinkPlugin } from '@lexical/react/LexicalLinkPlugin'
 import { MarkdownShortcutPlugin } from '@lexical/react/LexicalMarkdownShortcutPlugin'
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin'
 import { DraggableBlockPlugin_EXPERIMENTAL as Draggable } from '@lexical/react/LexicalDraggableBlockPlugin'
-import { $convertFromMarkdownString, $convertToMarkdownString, TRANSFORMERS, type Transformer } from '@lexical/markdown'
+import {
+  $convertFromMarkdownString,
+  $convertToMarkdownString,
+  TRANSFORMERS,
+  type Transformer,
+} from '@lexical/markdown'
 import { HeadingNode, QuoteNode } from '@lexical/rich-text'
 import { ListItemNode, ListNode } from '@lexical/list'
 import { LinkNode, TOGGLE_LINK_COMMAND } from '@lexical/link'
@@ -57,8 +62,9 @@ function fromMarkdown(md: string) {
   const text = parse(md)
     .map((n) =>
       typeof n === 'string'
-        ? n.replace(/(```[\s\S]*?```)|^(?:\|.*(?:\n\|.*)*|---+|<(?:[a-zA-Z][\w-]*)[^>]*>[\s\S]*)$/gm, (m, code) =>
-            code || hold(m),
+        ? n.replace(
+            /(```[\s\S]*?```)|^(?:\|.*(?:\n\|.*)*|---+|<(?:[a-zA-Z][\w-]*)[^>]*>[\s\S]*)$/gm,
+            (m, code) => code || hold(m),
           )
         : hold(print(n)),
     )
@@ -91,7 +97,15 @@ interface SlashEntry {
 }
 
 const PlusIcon = () => (
-  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+  <svg
+    width="13"
+    height="13"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+  >
     <path d="M8 3v10M3 8h10" />
   </svg>
 )
@@ -152,7 +166,13 @@ function BlockGutter({ anchor, data }: { anchor: HTMLElement; data: string[] }) 
   const insertItems: MenuProps['items'] = [
     ...Object.keys(STARTERS).map((key) => ({ key, label: key })),
     ...(Object.keys(schemas).length
-      ? [{ type: 'group' as const, label: 'Shortcodes', children: Object.keys(schemas).map((n) => ({ key: 's:' + n, label: n })) }]
+      ? [
+          {
+            type: 'group' as const,
+            label: 'Shortcodes',
+            children: Object.keys(schemas).map((n) => ({ key: 's:' + n, label: n })),
+          },
+        ]
       : []),
     ...(data.length
       ? [{ type: 'group' as const, label: 'Data', children: data.map((n) => ({ key: 'd:' + n, label: n })) }]
@@ -207,13 +227,19 @@ function BlockGutter({ anchor, data }: { anchor: HTMLElement; data: string[] }) 
         <div ref={menu} className="grip">
           <Dropdown
             trigger={['click']}
-            menu={{ items: insertItems, onClick: ({ key }) => insertBlock(editor, key, schemas, target.current) }}
+            menu={{
+              items: insertItems,
+              onClick: ({ key }) => insertBlock(editor, key, schemas, target.current),
+            }}
           >
             <Button type="text" size="small" aria-label="Insert block">
               <PlusIcon />
             </Button>
           </Dropdown>
-          <Dropdown trigger={['click']} menu={{ items: blockMenuItems, onClick: ({ key }) => runAction(key) }}>
+          <Dropdown
+            trigger={['click']}
+            menu={{ items: blockMenuItems, onClick: ({ key }) => runAction(key) }}
+          >
             <span className="grip-handle" title="Click for block actions or drag to reorder">
               <GripIcon />
             </span>
@@ -233,15 +259,20 @@ function SlashMenu({ data }: { data: string[] }) {
   const [pos, setPos] = useState({ left: 0, top: 0 })
   const [active, setActive] = useState(0)
 
-  const all = useMemo<SlashEntry[]>(() => [
-    ...Object.keys(STARTERS).map((k) => ({ key: k, label: k, group: 'Basic' })),
-    ...Object.keys(schemas).map((n) => ({ key: 's:' + n, label: n, group: 'Shortcode' })),
-    ...data.map((n) => ({ key: 'd:' + n, label: n, group: 'Data' })),
-  ], [schemas, data])
+  const all = useMemo<SlashEntry[]>(
+    () => [
+      ...Object.keys(STARTERS).map((k) => ({ key: k, label: k, group: 'Basic' })),
+      ...Object.keys(schemas).map((n) => ({ key: 's:' + n, label: n, group: 'Shortcode' })),
+      ...data.map((n) => ({ key: 'd:' + n, label: n, group: 'Data' })),
+    ],
+    [schemas, data],
+  )
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return q ? all.filter((item) => item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q)) : all
+    return q
+      ? all.filter((item) => item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q))
+      : all
   }, [all, query])
 
   const apply = (item: SlashEntry) => {
@@ -399,7 +430,13 @@ function Toolbar() {
 
   if (!at) return null
   return (
-    <div className="tip" style={at} onMouseDown={(e) => { if (!linking) e.preventDefault() }}>
+    <div
+      className="tip"
+      style={at}
+      onMouseDown={(e) => {
+        if (!linking) e.preventDefault()
+      }}
+    >
       {linking ? (
         <div className="tip-link-row">
           <Input

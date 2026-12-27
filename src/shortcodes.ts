@@ -9,7 +9,9 @@ export const uid = () => `sc_${++seq}_${Math.random().toString(36).slice(2, 6)}`
 
 export function parse(text: string): (string | ShortcodeNode)[] {
   const root: { kids: (string | ShortcodeNode)[] } = { kids: [] }
-  const stack: ({ name?: string; kids: (string | ShortcodeNode)[]; close?: string } | ShortcodeNode)[] = [root]
+  const stack: ({ name?: string; kids: (string | ShortcodeNode)[]; close?: string } | ShortcodeNode)[] = [
+    root,
+  ]
   let last = 0
   const push = (item: string | ShortcodeNode) => {
     if (item) stack[stack.length - 1].kids.push(item)

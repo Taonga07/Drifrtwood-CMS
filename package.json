@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node -e \"const f=require('fs');f.mkdirSync('dist',{recursive:true});f.copyFileSync('index.html','dist/index.html')\" && esbuild src/main.tsx --bundle --minify --jsx=automatic --outdir=dist",
-    "dev": "node -e \"const f=require('fs');f.mkdirSync('dist',{recursive:true});f.copyFileSync('index.html','dist/index.html')\" && esbuild src/main.tsx --bundle --jsx=automatic --outdir=dist --watch --serve=0.0.0.0:3000 --servedir=dist",
-    "lint": "tsc --noEmit"
+    "dev": "node build.mjs --watch",
+    "build": "tsc && node build.mjs",
+    "check": "tsc"
   },
   "dependencies": {
     "@lexical/code": "^0.54.0",

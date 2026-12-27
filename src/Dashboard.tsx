@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Empty, Input, Modal, Popconfirm, Table } from 'antd'
-import { blob, commit, diffLines } from './store'
+import { blob, diffLines } from './store'
 import type { DraftBucket, RepoState } from './types'
 import { go } from './shared'
 
@@ -60,14 +60,19 @@ export function Dashboard({
         {repo.schema.dashboardWidgets
           .filter((w) => !w.collectionId || repo.schema.collections.some((c) => c.id === w.collectionId))
           .map((w) => {
-          const c = repo.schema.collections.find((c) => c.id === w.collectionId)
-          return (
-            <button key={w.title} type="button" className="stat-card" onClick={() => c && go('col/' + c.id)}>
-              <div className="stat-label">{w.title}</div>
-              <div className="stat-value">{c ? inCollection(c).length : changed.length}</div>
-            </button>
-          )
-        })}
+            const c = repo.schema.collections.find((c) => c.id === w.collectionId)
+            return (
+              <button
+                key={w.title}
+                type="button"
+                className="stat-card"
+                onClick={() => c && go('col/' + c.id)}
+              >
+                <div className="stat-label">{w.title}</div>
+                <div className="stat-value">{c ? inCollection(c).length : changed.length}</div>
+              </button>
+            )
+          })}
       </div>
 
       <div className="section-head">
@@ -91,7 +96,10 @@ export function Dashboard({
                   </Button>
                 </Popconfirm>
               )}
-              <Popconfirm title="Revert ALL local drafts to GitHub version?" onConfirm={() => revert(changed)}>
+              <Popconfirm
+                title="Revert ALL local drafts to GitHub version?"
+                onConfirm={() => revert(changed)}
+              >
                 <Button size="small" type="text" danger>
                   Revert all
                 </Button>
@@ -105,7 +113,11 @@ export function Dashboard({
         <Table
           rowKey="path"
           pagination={false}
-          locale={{ emptyText: <Empty description="Everything is synced with GitHub" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
+          locale={{
+            emptyText: (
+              <Empty description="Everything is synced with GitHub" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            ),
+          }}
           dataSource={changed.map((path) => ({ path }))}
           rowSelection={{ selectedRowKeys: staged, onChange: (keys) => setStaged(keys as string[]) }}
           columns={[
@@ -187,4 +199,3 @@ export function Dashboard({
     </div>
   )
 }
-

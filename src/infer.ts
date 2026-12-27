@@ -46,7 +46,13 @@ export async function infer(
         .map((s) => s[0]),
     ),
   ]
-  const foundCols = folders.map((f) => ({ id: f, label: label(f), pathPrefix: `${root}/${f}`, visible: true, fields: [] }))
+  const foundCols = folders.map((f) => ({
+    id: f,
+    label: label(f),
+    pathPrefix: `${root}/${f}`,
+    visible: true,
+    fields: [],
+  }))
   const collections = merge(schema.collections, foundCols, 'pathPrefix')
 
   const usage: Record<string, Record<string, any[]>> = {}
@@ -74,7 +80,9 @@ export async function infer(
   })
 
   const shortcodes: Record<string, ShortcodeSchema> = { ...schema.shortcodeSchemas }
-  const layoutRegex = new RegExp(`^${schema.layoutsPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/_?shortcodes/(.+)\\.html$`)
+  const layoutRegex = new RegExp(
+    `^${schema.layoutsPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/_?shortcodes/(.+)\\.html$`,
+  )
   for (const path of paths) {
     const name = path.match(layoutRegex)?.[1]
     if (!name) continue
@@ -92,8 +100,15 @@ export async function infer(
 
   const widgets = merge(
     schema.dashboardWidgets,
-    updatedCollections.filter((c) => c.visible !== false).map((c) => ({ title: c.label, collectionId: c.id })),
+    updatedCollections
+      .filter((c) => c.visible !== false)
+      .map((c) => ({ title: c.label, collectionId: c.id })),
     'collectionId',
   )
-  return { ...schema, collections: updatedCollections, shortcodeSchemas: shortcodes, dashboardWidgets: widgets }
+  return {
+    ...schema,
+    collections: updatedCollections,
+    shortcodeSchemas: shortcodes,
+    dashboardWidgets: widgets,
+  }
 }

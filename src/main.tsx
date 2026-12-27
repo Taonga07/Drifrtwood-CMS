@@ -1,31 +1,69 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
-import { App as AntApp, Button, ConfigProvider, Dropdown, Form, Input, Layout, Menu, Spin, Switch, theme } from 'antd'
+import { App as AntApp, Button, ConfigProvider, Dropdown, Form, Input, Layout, Menu, Spin, theme } from 'antd'
 import { Schemas } from './Shortcode'
-import { SCHEMA_PATH, blob, commit, detectDataFormat, get, joinFrontmatter, load, loadBucket, saveBucket, set, stringifyDataFile, withDefaults } from './store'
-import SchemaEditor from './SchemaEditor'
+import {
+  SCHEMA_PATH,
+  blob,
+  commit,
+  detectDataFormat,
+  get,
+  joinFrontmatter,
+  load,
+  loadBucket,
+  saveBucket,
+  set,
+  stringifyDataFile,
+  withDefaults,
+} from './store'
+import { withDraft, withoutDrafts } from './drafts'
 import type { CmsConfig, DraftBucket, RepoState, SiteConfig } from './types'
 import type { CollectionSchema } from './types'
 import QuickOpen from './QuickOpen'
 import { applyLayouts, layoutChanges } from './schema'
 import './style.css'
+
+const SchemaEditor = lazy(() => import('./SchemaEditor'))
 import { Dashboard } from './Dashboard'
 import { FileFinder } from './FileFinder'
 import { Page } from './Page'
 import { go } from './shared'
 
 const Logo = () => (
-  <svg className="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+  <svg
+    className="brand-mark"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+  >
     <path d="M4 7c4-2 8 2 16 0M4 12c5-2 9 2 16 0M4 17c4-2 10 2 16 0" />
   </svg>
 )
 const Chevron = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+  <svg
+    width="12"
+    height="12"
+    viewBox="0 0 12 12"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+  >
     <path d="M3 4.5l3 3 3-3" />
   </svg>
 )
 const UserIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+  <svg
+    width="15"
+    height="15"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+  >
     <circle cx="12" cy="8" r="4" />
     <path d="M4 20c1.5-4 14.5-4 16 0" />
   </svg>
@@ -76,13 +114,20 @@ function Workspace({
   }, [loaded, draftSchema])
   // headers in layout files, including uncommitted ones, override schemas.json
   const repo = useMemo(
-    () => base && { ...base, schema: applyLayouts(base.schema, { ...base.layouts, ...(!base.at && bucket.drafts) }) },
+    () =>
+      base && {
+        ...base,
+        schema: applyLayouts(base.schema, { ...base.layouts, ...(!base.at && bucket.drafts) }),
+      },
     [base, bucket.drafts],
   )
   const key = repo ? `${repo.site}.${repo.branch}` : ''
   const fail = (e: Error) => message.error(e.message)
 
-  const themeJson = useMemo(() => (repo?.schema.theme ? JSON.stringify(repo.schema.theme) : ''), [repo?.schema.theme])
+  const themeJson = useMemo(
+    () => (repo?.schema.theme ? JSON.stringify(repo.schema.theme) : ''),
+    [repo?.schema.theme],
+  )
   const lastThemeJson = useRef<string>('')
   useEffect(() => {
     if (themeJson !== lastThemeJson.current) {
@@ -95,11 +140,14 @@ function Workspace({
     onhashchange = () => setHash(location.hash)
   }, [])
 
+  const latest = useRef(0)
   const fetchRepo = async (t = target, showToast = false) => {
     if (!token || !t.site) return
+    const request = ++latest.current
     setPulling(true)
     try {
       const r = await load(t.site, t.branch, t.at)
+      if (request !== latest.current) return
       const b = loadBucket(`${r.site}.${r.branch}`)
       setBucket(b)
       setRepo(r)
@@ -107,7 +155,8 @@ function Workspace({
         const conflicts = Object.keys(b.drafts).filter(
           (p) => b.baseShas[p] !== undefined && (r.files[p] ?? null) !== b.baseShas[p],
         )
-        if (conflicts.length) message.warning(`Pulled latest. ${conflicts.length} draft(s) have remote conflicts.`)
+        if (conflicts.length)
+          message.warning(`Pulled latest. ${conflicts.length} draft(s) have remote conflicts.`)
         else message.success(`Synced ${r.branch} (${r.commits[0]?.sha.slice(0, 7) || 'latest'})`)
       }
     } catch (e: any) {
@@ -127,20 +176,12 @@ function Workspace({
   }
 
   const save = (path: string, text: string) => {
-    if (!key || !repo) return
-    const cur = loadBucket(key)
-    const baseShas = { ...cur.baseShas }
-    if (!(path in baseShas)) baseShas[path] = repo.files[path] ?? null
-    const staged = cur.staged.includes(path) ? cur.staged : [...cur.staged, path]
-    updateBucket({ drafts: { ...cur.drafts, [path]: text }, baseShas, staged })
+    if (key && repo) updateBucket(withDraft(loadBucket(key), path, text, repo.files[path]))
   }
 
   const revert = (paths: string[]) => {
     if (!key) return
-    const cur = loadBucket(key)
-    const drafts = Object.fromEntries(Object.entries(cur.drafts).filter(([p]) => !paths.includes(p)))
-    const staged = cur.staged.filter((p) => !paths.includes(p))
-    updateBucket({ drafts, baseShas: cur.baseShas, staged })
+    updateBucket(withoutDrafts(loadBucket(key), paths))
     message.success(`Reverted ${paths.length} file(s)`)
   }
 
@@ -333,7 +374,12 @@ function Workspace({
     )
   }
 
-  const dropdown = (label: React.ReactNode, items: any[], onClick: (info: { key: string }) => void, className = 'header-btn') => (
+  const dropdown = (
+    label: React.ReactNode,
+    items: any[],
+    onClick: (info: { key: string }) => void,
+    className = 'header-btn',
+  ) => (
     <Dropdown menu={{ items, onClick }} trigger={['click']}>
       <Button type="text" className={className}>
         {label}
@@ -360,7 +406,9 @@ function Workspace({
     () => ({
       ...Object.fromEntries(
         all.flatMap((p) => {
-          const n = p.match(new RegExp(`^${repo?.schema.layoutsPath || 'layouts'}/_?shortcodes/(.+)\\.html$`))?.[1]
+          const n = p.match(
+            new RegExp(`^${repo?.schema.layoutsPath || 'layouts'}/_?shortcodes/(.+)\\.html$`),
+          )?.[1]
           return n ? [[n, {}]] : []
         }),
       ),
@@ -388,7 +436,16 @@ function Workspace({
                 { type: 'divider' },
                 { key: 'add', label: 'Add site' },
                 ...(current.url
-                  ? [{ key: 'live', label: <a href={current.url} target="_blank" rel="noopener">Open live site</a> }]
+                  ? [
+                      {
+                        key: 'live',
+                        label: (
+                          <a href={current.url} target="_blank" rel="noopener">
+                            Open live site
+                          </a>
+                        ),
+                      },
+                    ]
                   : []),
               ],
               ({ key }) => (key === 'add' ? go('add') : key !== 'live' && open(key)),
@@ -422,7 +479,13 @@ function Workspace({
         <div className="header-right">
           <QuickOpen paths={all} />
           {repo && (
-            <Button type="text" size="small" className="header-btn" loading={pulling} onClick={() => fetchRepo(target, true)}>
+            <Button
+              type="text"
+              size="small"
+              className="header-btn"
+              loading={pulling}
+              onClick={() => fetchRepo(target, true)}
+            >
               Pull
             </Button>
           )}
@@ -465,7 +528,9 @@ function Workspace({
           </Layout.Sider>
         )}
         <Layout.Content className="app-content">
-          <Schemas.Provider value={schemasValue}>{page}</Schemas.Provider>
+          <Suspense fallback={<Spin className="loading-state" />}>
+            <Schemas.Provider value={schemasValue}>{page}</Schemas.Provider>
+          </Suspense>
         </Layout.Content>
       </Layout>
     </Layout>

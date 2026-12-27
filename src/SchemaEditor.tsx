@@ -3,7 +3,10 @@ import { App, Button, Collapse, Form, Input, InputNumber, Select, Switch, Tabs }
 import { infer } from './infer'
 import { ANTD_COMPONENTS, type CmsConfig, type CmsThemeConfig, type FieldSchema } from './types'
 
-const TYPES = ['string', 'text', 'number', 'boolean', 'date', 'list', 'select', 'color'].map((value) => ({ value, label: value }))
+const TYPES = ['string', 'text', 'number', 'boolean', 'date', 'list', 'select', 'color'].map((value) => ({
+  value,
+  label: value,
+}))
 
 const toForm = (s: CmsConfig) => ({
   ...s,
@@ -20,7 +23,9 @@ const toForm = (s: CmsConfig) => ({
 })
 const fromForm = ({ shortcodes = [], ...s }: any): CmsConfig => ({
   ...s,
-  shortcodeSchemas: Object.fromEntries(shortcodes.filter((c: any) => c?.name).map(({ name, ...v }: any) => [name, v])),
+  shortcodeSchemas: Object.fromEntries(
+    shortcodes.filter((c: any) => c?.name).map(({ name, ...v }: any) => [name, v]),
+  ),
 })
 
 function FieldRows({ name, label }: { name: (string | number)[]; label: string }) {
@@ -46,9 +51,20 @@ function FieldRows({ name, label }: { name: (string | number)[]; label: string }
                     <Select mode="tags" placeholder="Add values" />
                   </Form.Item>
                   <div className="block-actions" style={{ paddingBottom: 4 }}>
-                    <Button type="text" size="small" disabled={idx === 0} onClick={() => move(idx, idx - 1)}>↑</Button>
-                    <Button type="text" size="small" disabled={idx === rows.length - 1} onClick={() => move(idx, idx + 1)}>↓</Button>
-                    <button type="button" className="remove-link" onClick={() => remove(row.name)}>Remove</button>
+                    <Button type="text" size="small" disabled={idx === 0} onClick={() => move(idx, idx - 1)}>
+                      ↑
+                    </Button>
+                    <Button
+                      type="text"
+                      size="small"
+                      disabled={idx === rows.length - 1}
+                      onClick={() => move(idx, idx + 1)}
+                    >
+                      ↓
+                    </Button>
+                    <button type="button" className="remove-link" onClick={() => remove(row.name)}>
+                      Remove
+                    </button>
                   </div>
                 </div>
                 <div className="field-extras">
@@ -130,11 +146,19 @@ function AntdThemeTab({
           <div className="toolbar-row">
             <label className="inline-switch">
               <span>Compact</span>
-              <Switch size="small" checked={!!themeCfg.compact} onChange={(v) => onChange({ ...themeCfg, compact: v })} />
+              <Switch
+                size="small"
+                checked={!!themeCfg.compact}
+                onChange={(v) => onChange({ ...themeCfg, compact: v })}
+              />
             </label>
             <label className="inline-switch">
               <span>Wireframe</span>
-              <Switch size="small" checked={!!themeCfg.wireframe} onChange={(v) => onChange({ ...themeCfg, wireframe: v })} />
+              <Switch
+                size="small"
+                checked={!!themeCfg.wireframe}
+                onChange={(v) => onChange({ ...themeCfg, wireframe: v })}
+              />
             </label>
           </div>
         </div>
@@ -147,7 +171,11 @@ function AntdThemeTab({
                 value={String(token.colorPrimary || '#1f6f78')}
                 onChange={(e) => setToken('colorPrimary', e.target.value)}
               />
-              <Input value={String(token.colorPrimary || '')} placeholder="#1f6f78" onChange={(e) => setToken('colorPrimary', e.target.value)} />
+              <Input
+                value={String(token.colorPrimary || '')}
+                placeholder="#1f6f78"
+                onChange={(e) => setToken('colorPrimary', e.target.value)}
+              />
             </div>
           </div>
           <div className="sc-field">
@@ -158,7 +186,11 @@ function AntdThemeTab({
                 value={String(darkToken.colorPrimary || '#2d9aa6')}
                 onChange={(e) => setToken('colorPrimary', e.target.value, true)}
               />
-              <Input value={String(darkToken.colorPrimary || '')} placeholder="#2d9aa6" onChange={(e) => setToken('colorPrimary', e.target.value, true)} />
+              <Input
+                value={String(darkToken.colorPrimary || '')}
+                placeholder="#2d9aa6"
+                onChange={(e) => setToken('colorPrimary', e.target.value, true)}
+              />
             </div>
           </div>
           <div className="sc-field">
@@ -212,7 +244,8 @@ function AntdThemeTab({
           />
         </div>
         <p className="page-sub" style={{ marginBottom: 10 }}>
-          Configure any Ant Design token for <strong>{selected}</strong> (applied live to <code>ConfigProvider theme.components</code>).
+          Configure any Ant Design token for <strong>{selected}</strong> (applied live to{' '}
+          <code>ConfigProvider theme.components</code>).
         </p>
         <Input.TextArea
           className="raw-code"
@@ -222,15 +255,21 @@ function AntdThemeTab({
           placeholder={`{\n  "borderRadius": 8,\n  "controlHeight": 36\n}`}
         />
         <div className="toolbar-row" style={{ marginTop: 10 }}>
-          <Button type="primary" size="small" onClick={applyComp}>Apply {selected}</Button>
-          <Button size="small" onClick={() => setCompDraft('{}')}>Clear {selected}</Button>
+          <Button type="primary" size="small" onClick={applyComp}>
+            Apply {selected}
+          </Button>
+          <Button size="small" onClick={() => setCompDraft('{}')}>
+            Clear {selected}
+          </Button>
         </div>
       </div>
 
       <div className="schema-card">
         <div className="schema-card-head">
           <span>All component overrides (JSON)</span>
-          <Button size="small" onClick={applyAll}>Apply all</Button>
+          <Button size="small" onClick={applyAll}>
+            Apply all
+          </Button>
         </div>
         <Input.TextArea
           className="raw-code"
@@ -268,7 +307,9 @@ export default function SchemaEditor({
     try {
       const next = await infer(files, current(), read)
       form.setFieldsValue(toForm(next))
-      message.success(`Inferred ${next.collections.length} collections and ${Object.keys(next.shortcodeSchemas).length} shortcodes.`)
+      message.success(
+        `Inferred ${next.collections.length} collections and ${Object.keys(next.shortcodeSchemas).length} shortcodes.`,
+      )
     } catch (e: any) {
       message.error(e.message)
     }
@@ -318,31 +359,54 @@ export default function SchemaEditor({
                 ),
                 extra: (
                   <>
-                  <button type="button" className="remove-link" disabled={!idx}
-                    onClick={(e) => { e.stopPropagation(); move(idx, idx - 1) }}>Move up</button>
-                  <button
-                    type="button"
-                    className="remove-link"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      remove(row.name)
-                    }}
-                  >
-                    Remove
-                  </button>
+                    <button
+                      type="button"
+                      className="remove-link"
+                      disabled={!idx}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        move(idx, idx - 1)
+                      }}
+                    >
+                      Move up
+                    </button>
+                    <button
+                      type="button"
+                      className="remove-link"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        remove(row.name)
+                      }}
+                    >
+                      Remove
+                    </button>
                   </>
                 ),
                 children: (
                   <>
                     <div className="row-grid">
-                      <Form.Item name={[row.name, 'id']} label="ID"><Select allowClear options={(form.getFieldValue('collections') || []).map((c) => ({ value: c?.id, label: c?.label }))} /></Form.Item>
-                      <Form.Item name={[row.name, 'label']} label="Label"><Input placeholder="Posts" /></Form.Item>
-                      <Form.Item name={[row.name, 'pathPrefix']} label="Folder path"><Input className="mono" placeholder="content/posts" /></Form.Item>
+                      <Form.Item name={[row.name, 'id']} label="ID">
+                        <Select
+                          allowClear
+                          options={(form.getFieldValue('collections') || []).map((c) => ({
+                            value: c?.id,
+                            label: c?.label,
+                          }))}
+                        />
+                      </Form.Item>
+                      <Form.Item name={[row.name, 'label']} label="Label">
+                        <Input placeholder="Posts" />
+                      </Form.Item>
+                      <Form.Item name={[row.name, 'pathPrefix']} label="Folder path">
+                        <Input className="mono" placeholder="content/posts" />
+                      </Form.Item>
                       <Form.Item name={[row.name, 'visible']} label="In sidebar" valuePropName="checked">
                         <Switch />
                       </Form.Item>
                     </div>
-                    <Form.Item name={[row.name, 'group']} label="Sidebar group"><Input /></Form.Item>
+                    <Form.Item name={[row.name, 'group']} label="Sidebar group">
+                      <Input />
+                    </Form.Item>
                     <FieldRows name={[row.name, 'fields']} label="Frontmatter fields" />
                   </>
                 ),
@@ -370,7 +434,9 @@ export default function SchemaEditor({
                 label: (
                   <div className="collapse-title">
                     <strong className="mono">{sc.name || `shortcode-${idx + 1}`}</strong>
-                    <span className="muted">{sc.selfClosing === false ? 'Paired (nested children)' : 'Self-closing'}</span>
+                    <span className="muted">
+                      {sc.selfClosing === false ? 'Paired (nested children)' : 'Self-closing'}
+                    </span>
                   </div>
                 ),
                 extra: (
@@ -388,14 +454,28 @@ export default function SchemaEditor({
                 children: (
                   <>
                     <div className="row-grid">
-                      <Form.Item name={[row.name, 'name']} label="Shortcode name"><Input className="mono" placeholder="callout" /></Form.Item>
-                      <Form.Item name={[row.name, 'description']} label="Description"><Input placeholder="What this block renders" /></Form.Item>
-                      <Form.Item name={[row.name, 'selfClosing']} label="Self-closing" valuePropName="checked">
+                      <Form.Item name={[row.name, 'name']} label="Shortcode name">
+                        <Input className="mono" placeholder="callout" />
+                      </Form.Item>
+                      <Form.Item name={[row.name, 'description']} label="Description">
+                        <Input placeholder="What this block renders" />
+                      </Form.Item>
+                      <Form.Item
+                        name={[row.name, 'selfClosing']}
+                        label="Self-closing"
+                        valuePropName="checked"
+                      >
                         <Switch />
                       </Form.Item>
                     </div>
                     <Form.Item name={[row.name, 'display']} label="Show children as">
-                      <Select allowClear placeholder="list" options={['list', 'tabs', 'collapse', 'steps', 'menu', 'segmented'].map((value) => ({ value }))} />
+                      <Select
+                        allowClear
+                        placeholder="list"
+                        options={['list', 'tabs', 'collapse', 'steps', 'menu', 'segmented'].map((value) => ({
+                          value,
+                        }))}
+                      />
                     </Form.Item>
                     <FieldRows name={[row.name, 'params']} label="Parameters" />
                   </>
@@ -419,12 +499,22 @@ export default function SchemaEditor({
             <div className="schema-card" key={row.key}>
               <div className="schema-card-head">
                 <span>Widget {idx + 1}</span>
-                <button type="button" className="remove-link" onClick={() => remove(row.name)}>Remove</button>
+                <button type="button" className="remove-link" onClick={() => remove(row.name)}>
+                  Remove
+                </button>
               </div>
               <div className="row-grid">
-                <Form.Item name={[row.name, 'title']} label="Title"><Input /></Form.Item>
+                <Form.Item name={[row.name, 'title']} label="Title">
+                  <Input />
+                </Form.Item>
                 <Form.Item name={[row.name, 'collectionId']} label="Collection ID (blank = pending changes)">
-                  <Select allowClear options={(form.getFieldValue('collections') || []).map((c) => ({ value: c?.id, label: c?.label }))} />
+                  <Select
+                    allowClear
+                    options={(form.getFieldValue('collections') || []).map((c) => ({
+                      value: c?.id,
+                      label: c?.label,
+                    }))}
+                  />
                 </Form.Item>
               </div>
             </div>
@@ -437,17 +527,32 @@ export default function SchemaEditor({
 
   const cmsConfig = (
     <div className="schema-card">
-      <div className="schema-card-head"><span>CMS settings</span></div>
+      <div className="schema-card-head">
+        <span>CMS settings</span>
+      </div>
       <div className="row-grid">
-        <Form.Item name="siteName" label="Display name"><Input placeholder="My Hugo Site" /></Form.Item>
-        <Form.Item name="contentPath" label="Content folder"><Input className="mono" placeholder="content" /></Form.Item>
-        <Form.Item name="dataPath" label="Data folder"><Input className="mono" placeholder="data" /></Form.Item>
-        <Form.Item name="layoutsPath" label="Layouts folder"><Input className="mono" placeholder="layouts" /></Form.Item>
+        <Form.Item name="siteName" label="Display name">
+          <Input placeholder="My Hugo Site" />
+        </Form.Item>
+        <Form.Item name="contentPath" label="Content folder">
+          <Input className="mono" placeholder="content" />
+        </Form.Item>
+        <Form.Item name="dataPath" label="Data folder">
+          <Input className="mono" placeholder="data" />
+        </Form.Item>
+        <Form.Item name="layoutsPath" label="Layouts folder">
+          <Input className="mono" placeholder="layouts" />
+        </Form.Item>
         <Form.Item name="defaultFormat" label="Default frontmatter">
           <Select options={['yaml', 'toml', 'json'].map((v) => ({ value: v, label: v.toUpperCase() }))} />
         </Form.Item>
         <Form.Item name="defaultEditorMode" label="Default editor mode">
-          <Select options={[{ value: 'gui', label: 'GUI editor' }, { value: 'raw', label: 'Raw file' }]} />
+          <Select
+            options={[
+              { value: 'gui', label: 'GUI editor' },
+              { value: 'raw', label: 'Raw file' },
+            ]}
+          />
         </Form.Item>
         <Form.Item name="autosave" label="Autosave drafts" valuePropName="checked">
           <Switch />
@@ -461,12 +566,20 @@ export default function SchemaEditor({
       <div className="page-head">
         <div>
           <h1>Schemas & Config</h1>
-          <p className="page-sub">Configure collections, inline shortcodes, CMS behavior, and Ant Design components</p>
+          <p className="page-sub">
+            Configure collections, inline shortcodes, CMS behavior, and Ant Design components
+          </p>
         </div>
         <div className="toolbar-row">
           <Button onClick={toggleRaw}>{rawMode ? 'Visual editor' : 'Raw JSON'}</Button>
-          {!rawMode && <Button onClick={detect} loading={busy}>Infer from repo</Button>}
-          <Button type="primary" onClick={saveNow}>Save</Button>
+          {!rawMode && (
+            <Button onClick={detect} loading={busy}>
+              Infer from repo
+            </Button>
+          )}
+          <Button type="primary" onClick={saveNow}>
+            Save
+          </Button>
         </div>
       </div>
       {rawMode ? (
