@@ -1,17 +1,16 @@
 <script lang="ts">
   import Icon, { type IconName } from './Icon.svelte'
+  import SchemaFieldList from './SchemaFieldList.svelte'
   import { clone } from './frontmatter'
   import { inferSchemas } from './infer'
   import { isTemplateLayout } from './schema'
   import { allPaths, app, getEffectiveSchema, go, notify, readText, saveSchemaChanges } from './store.svelte'
-  import type { CmsConfig, FieldSchema, FieldType, NavDisplayMode } from './types'
+  import type { CmsConfig, FieldSchema, NavDisplayMode } from './types'
 
-  const FIELD_TYPES: FieldType[] = ['string', 'text', 'number', 'boolean', 'date', 'list', 'select', 'color']
   const NAV_MODES: NavDisplayMode[] = ['list', 'tabs', 'collapse', 'steps', 'menu', 'segmented']
 
-  let tab = $state<'collections' | 'data' | 'templates' | 'shortcodes' | 'raw'>('collections')
+  let tab = $state<'data' | 'templates' | 'shortcodes'>('data')
   let draft = $state<CmsConfig>(clone(getEffectiveSchema()))
-  let rawJson = $state('')
   let inferring = $state(false)
 
   let newDataKey = $state('')
@@ -31,22 +30,8 @@
   )
   let discoveredTemplates = $derived(paths.filter(isTemplateLayout))
 
-  $effect(() => {
-    if (tab === 'raw') rawJson = JSON.stringify(draft, null, 2)
-  })
-
   function addField(list: FieldSchema[]) {
-    list.push({ key: '', label: '', type: 'string' })
-  }
-
-  function addCollection() {
-    draft.collections.push({
-      id: `col-${draft.collections.length + 1}`,
-      label: 'New collection',
-      pathPrefix: draft.contentPath,
-      visible: true,
-      fields: [],
-    })
+    list.push({ key: '', label: '', type: 'string', display: 'list' })
   }
 
   function addDataSchema(path?: string) {
@@ -91,9 +76,8 @@
     try {
       const next = await inferSchemas(app.repo!.files, clone(draft), (p) => readText(p))
       draft = next
-      if (tab === 'raw') rawJson = JSON.stringify(next, null, 2)
       notify(
-        `Inferred ${next.collections.length} collections, ${Object.keys(next.dataSchemas || {}).length} data schemas, and ${Object.keys(next.shortcodeSchemas).length} shortcodes.`,
+        `Inferred ${Object.keys(next.dataSchemas || {}).length} data schemas, ${Object.keys(next.templateSchemas || {}).length} templates, and ${Object.keys(next.shortcodeSchemas).length} shortcodes.`,
         'ok',
       )
     } catch (e: any) {
@@ -104,12 +88,7 @@
   }
 
   async function saveAll() {
-    try {
-      const toSave = tab === 'raw' ? JSON.parse(rawJson) : draft
-      await saveSchemaChanges(toSave)
-    } catch (e: any) {
-      notify('Invalid JSON: ' + e.message, 'err')
-    }
+    await saveSchemaChanges(draft)
   }
 </script>
 
@@ -117,7 +96,7 @@
   <div class="page-head" style="margin-bottom: 0">
     <div>
       <h1>Schemas</h1>
-      <p class="page-sub">Define forms and structure for collections, data files, templates, and shortcodes</p>
+      <p class="page-sub">Define forms, display modes, and nesting for data files, templates, and shortcodes</p>
     </div>
     <div class="row">
       <button type="button" class="btn" disabled={inferring || !!app.repo?.at} onclick={runInfer}>
@@ -133,11 +112,9 @@
 
   <div class="tabs">
     {#each [
-      ['collections', 'Collections', 'folder'],
       ['data', 'Data files', 'files'],
       ['templates', 'Templates', 'layout'],
       ['shortcodes', 'Shortcodes', 'code'],
-      ['raw', 'Raw JSON', 'braces'],
     ] as [id, lbl, ic] (id)}
       <button
         type="button"
@@ -151,66 +128,7 @@
     {/each}
   </div>
 
-  {#if tab === 'collections'}
-    <div class="stack">
-      {#each draft.collections as col, ci (ci)}
-        <div class="card stack">
-          <div class="spread">
-            <strong>{col.label || col.id || `Collection ${ci + 1}`}</strong>
-            <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" onclick={() => draft.collections.splice(ci, 1)}>
-              <Icon name="trash" size={13} />
-              <span>Remove</span>
-            </button>
-          </div>
-          <div class="grid-form">
-            <div><label class="field-label" for={`cid-${ci}`}>ID</label><input id={`cid-${ci}`} class="input mono" bind:value={col.id} /></div>
-            <div><label class="field-label" for={`cl-${ci}`}>Label</label><input id={`cl-${ci}`} class="input" bind:value={col.label} /></div>
-            <div><label class="field-label" for={`cp-${ci}`}>Path prefix</label><input id={`cp-${ci}`} class="input mono" bind:value={col.pathPrefix} /></div>
-            <div><label class="field-label" for={`cg-${ci}`}>Group</label><input id={`cg-${ci}`} class="input" bind:value={col.group} placeholder="Optional group" /></div>
-            <div><label class="field-label" for={`cn-${ci}`}>New file path</label><input id={`cn-${ci}`} class="input mono" bind:value={col.newFilePath} placeholder={col.pathPrefix} /></div>
-            <label class="row small" style="padding-top: 20px; cursor: pointer">
-              <input type="checkbox" checked={col.visible !== false} onchange={(e) => (col.visible = (e.currentTarget as HTMLInputElement).checked)} />
-              <span>Visible in sidebar</span>
-            </label>
-          </div>
-
-          <div style="border-top: 1px solid var(--border); padding-top: 10px">
-            <div class="spread" style="margin-bottom: 8px">
-              <span class="field-label" style="margin: 0">Frontmatter fields</span>
-              <button type="button" class="btn btn-sm" onclick={() => addField((col.fields ||= []))}>
-                <Icon name="plus" size={13} />
-                <span>Field</span>
-              </button>
-            </div>
-            <div class="stack" style="gap: 6px">
-              {#each col.fields || [] as f, fi (fi)}
-                <div class="row" style="gap: 6px">
-                  <input class="input input-sm mono" style="width: 120px" placeholder="key" bind:value={f.key} />
-                  <input class="input input-sm" style="width: 130px" placeholder="Label" bind:value={f.label} />
-                  <select class="select select-sm" style="width: 105px" bind:value={f.type}>
-                    {#each FIELD_TYPES as t (t)}<option value={t}>{t}</option>{/each}
-                  </select>
-                  <input class="input input-sm" style="flex: 1; min-width: 110px" placeholder="Placeholder" bind:value={f.placeholder} />
-                  <input class="input input-sm mono" style="width: 120px" placeholder="Regex pattern" bind:value={f.pattern} />
-                  <label class="row small muted"><input type="checkbox" bind:checked={f.required} /> Req</label>
-                  <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove field" style="color: var(--danger)" onclick={() => col.fields?.splice(fi, 1)}>
-                    <Icon name="x" size={13} />
-                  </button>
-                </div>
-              {/each}
-            </div>
-          </div>
-        </div>
-      {/each}
-      <div>
-        <button type="button" class="btn" onclick={addCollection}>
-          <Icon name="plus" size={13} />
-          <span>Add collection</span>
-        </button>
-      </div>
-    </div>
-
-  {:else if tab === 'data'}
+  {#if tab === 'data'}
     <div class="stack">
       <div class="card stack" style="padding: 12px">
         <div class="row">
@@ -292,22 +210,7 @@
                 <span>Field</span>
               </button>
             </div>
-            <div class="stack" style="gap: 6px">
-              {#each ds.fields || [] as f, fi (fi)}
-                <div class="row" style="gap: 6px">
-                  <input class="input input-sm mono" style="width: 120px" placeholder="key" bind:value={f.key} />
-                  <input class="input input-sm" style="width: 130px" placeholder="Label" bind:value={f.label} />
-                  <select class="select select-sm" style="width: 105px" bind:value={f.type}>
-                    {#each FIELD_TYPES as t (t)}<option value={t}>{t}</option>{/each}
-                  </select>
-                  <input class="input input-sm" style="flex: 1; min-width: 110px" placeholder="Placeholder" bind:value={f.placeholder} />
-                  <label class="row small muted"><input type="checkbox" bind:checked={f.required} /> Req</label>
-                  <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove field" style="color: var(--danger)" onclick={() => ds.fields?.splice(fi, 1)}>
-                    <Icon name="x" size={13} />
-                  </button>
-                </div>
-              {/each}
-            </div>
+            <SchemaFieldList fields={(ds.fields ||= [])} showPlaceholder showPattern addLabel="Field" />
           </div>
         </div>
       {/each}
@@ -395,22 +298,7 @@
                 <span>Field</span>
               </button>
             </div>
-            <div class="stack" style="gap: 6px">
-              {#each ts.fields || [] as f, fi (fi)}
-                <div class="row" style="gap: 6px">
-                  <input class="input input-sm mono" style="width: 120px" placeholder="key" bind:value={f.key} />
-                  <input class="input input-sm" style="width: 130px" placeholder="Label" bind:value={f.label} />
-                  <select class="select select-sm" style="width: 105px" bind:value={f.type}>
-                    {#each FIELD_TYPES as t (t)}<option value={t}>{t}</option>{/each}
-                  </select>
-                  <input class="input input-sm" style="flex: 1; min-width: 110px" placeholder="Placeholder" bind:value={f.placeholder} />
-                  <label class="row small muted"><input type="checkbox" bind:checked={f.required} /> Req</label>
-                  <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove field" style="color: var(--danger)" onclick={() => ts.fields?.splice(fi, 1)}>
-                    <Icon name="x" size={13} />
-                  </button>
-                </div>
-              {/each}
-            </div>
+            <SchemaFieldList fields={(ts.fields ||= [])} showPlaceholder addLabel="Field" />
           </div>
         </div>
       {/each}
@@ -467,27 +355,11 @@
                 <span>Param</span>
               </button>
             </div>
-            <div class="stack" style="gap: 6px">
-              {#each sc.params || [] as f, fi (fi)}
-                <div class="row" style="gap: 6px">
-                  <input class="input input-sm mono" style="width: 120px" placeholder="key" bind:value={f.key} />
-                  <input class="input input-sm" style="width: 130px" placeholder="Label" bind:value={f.label} />
-                  <select class="select select-sm" style="width: 105px" bind:value={f.type}>
-                    {#each FIELD_TYPES as t (t)}<option value={t}>{t}</option>{/each}
-                  </select>
-                  <label class="row small muted"><input type="checkbox" bind:checked={f.required} /> Req</label>
-                  <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove parameter" style="color: var(--danger)" onclick={() => sc.params?.splice(fi, 1)}>
-                    <Icon name="x" size={13} />
-                  </button>
-                </div>
-              {/each}
-            </div>
+            <SchemaFieldList fields={(sc.params ||= [])} showPlaceholder={false} addLabel="Param" />
           </div>
         </div>
       {/each}
     </div>
 
-  {:else}
-    <textarea class="textarea textarea-mono" style="min-height: 60vh" bind:value={rawJson}></textarea>
   {/if}
 </div>

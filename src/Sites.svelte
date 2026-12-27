@@ -9,6 +9,7 @@
     loadSite,
     openLocalSite,
     removeSite,
+    setActiveSiteId,
   } from './store.svelte'
   import type { SiteConfig } from './types'
 
@@ -49,10 +50,7 @@
 
   async function openSite(site: SiteConfig, route = 'dash') {
     app.needsReconnect = false
-    app.activeSiteId = site.id
-    try {
-      localStorage.setItem('dw.activeSite', JSON.stringify(site.id))
-    } catch {}
+    setActiveSiteId(site.id)
     if (site.mode === 'github' && !app.tokenUnlocked) {
       go('github')
       return

@@ -3,7 +3,9 @@
   import NavContainer from './NavContainer.svelte'
   import DataTree from './DataTree.svelte'
   import { clone } from './frontmatter'
-  import type { NavDisplayMode } from './types'
+  import type { FieldSchema, NavDisplayMode } from './types'
+
+  const NAV_MODES: NavDisplayMode[] = ['list', 'tabs', 'collapse', 'steps', 'menu', 'segmented']
 
   const DEFAULTS: Record<string, any> = {
     string: '',
@@ -19,12 +21,16 @@
     readOnly = false,
     compact = false,
     displayMode = 'list' as NavDisplayMode,
+    schemaFields = undefined as FieldSchema[] | undefined,
+    depth = 0,
   }: {
     value: any
     onchange: (next: any) => void
     readOnly?: boolean
     compact?: boolean
     displayMode?: NavDisplayMode
+    schemaFields?: FieldSchema[]
+    depth?: number
   } = $props()
 
   let path = $state<(string | number)[]>([])
@@ -34,6 +40,15 @@
   let showOutline = $derived(outlineOverride ?? !compact)
   let newKey = $state('')
   let newType = $state('string')
+
+  function hasAt(root: any, p: (string | number)[]): boolean {
+    let cur = root
+    for (const seg of p) {
+      if (cur == null || typeof cur !== 'object' || !(seg in cur)) return false
+      cur = cur[seg]
+    }
+    return true
+  }
 
   function getAt(root: any, p: (string | number)[]) {
     let cur = root
@@ -52,21 +67,50 @@
     return copy
   }
 
-  let current = $derived(getAt(value, path) ?? value)
-
-  function updateCurrent(nextVal: any) {
-    onchange(setAt(value, path, nextVal))
+  function schemaFieldsAt(p: (string | number)[]): FieldSchema[] | undefined {
+    let fields = schemaFields
+    for (const seg of p) {
+      if (!fields?.length) return undefined
+      if (typeof seg === 'number') continue
+      const match = fields.find((f) => f.key === seg)
+      fields = match?.fields
+    }
+    return fields
   }
 
-  function collectOutline(node: any, prefix: (string | number)[] = [], depth = 0): { label: string; path: (string | number)[]; depth: number }[] {
-    if (depth > 3 || node == null || typeof node !== 'object') return []
+  let effectivePath = $derived(path.length && hasAt(value, path) ? path : [])
+  let current = $derived(effectivePath.length ? getAt(value, effectivePath) : value)
+  let currentSchemaFields = $derived(schemaFieldsAt(effectivePath))
+
+  function schemaForKey(rawKey: string | number): FieldSchema | undefined {
+    if (!currentSchemaFields?.length) return undefined
+    if (typeof rawKey === 'number') return undefined
+    return currentSchemaFields.find((f) => f.key === rawKey)
+  }
+
+  function childSchemaFor(rawKey: string | number): FieldSchema[] | undefined {
+    if (!currentSchemaFields?.length) return undefined
+    if (typeof rawKey === 'number') return currentSchemaFields
+    return currentSchemaFields.find((f) => f.key === rawKey)?.fields
+  }
+
+  function updateCurrent(nextVal: any) {
+    onchange(setAt(value, effectivePath, nextVal))
+  }
+
+  function collectOutline(
+    node: any,
+    prefix: (string | number)[] = [],
+    d = 0,
+  ): { label: string; path: (string | number)[]; depth: number }[] {
+    if (d > 6 || node == null || typeof node !== 'object') return []
     const out: { label: string; path: (string | number)[]; depth: number }[] = []
     for (const [k, v] of Object.entries(node)) {
       if (v !== null && typeof v === 'object') {
         const seg = Array.isArray(node) ? Number(k) : k
         const nextP = [...prefix, seg]
-        out.push({ label: Array.isArray(node) ? `[${k}]` : k, path: nextP, depth })
-        if (out.length < 60) out.push(...collectOutline(v, nextP, depth + 1))
+        out.push({ label: Array.isArray(node) ? `[${k}]` : k, path: nextP, depth: d })
+        if (out.length < 100) out.push(...collectOutline(v, nextP, d + 1))
       }
     }
     return out
@@ -74,6 +118,25 @@
 
   let outline = $derived(compact ? [] : collectOutline(value))
   let pathKey = (p: (string | number)[]) => JSON.stringify(p)
+
+  function valueType(v: any): string {
+    if (Array.isArray(v)) return 'array'
+    if (v !== null && typeof v === 'object') return 'object'
+    if (typeof v === 'boolean') return 'boolean'
+    if (typeof v === 'number') return 'number'
+    return 'string'
+  }
+
+  function convertValue(oldKey: string | number, nextType: string) {
+    const nextVal = clone(DEFAULTS[nextType])
+    if (Array.isArray(current)) {
+      const next = [...current]
+      next[Number(oldKey)] = nextVal
+      updateCurrent(next)
+    } else {
+      updateCurrent({ ...current, [oldKey]: nextVal })
+    }
+  }
 
   function addEntry() {
     if (Array.isArray(current)) {
@@ -119,35 +182,34 @@
     <div class="spread" style="margin-bottom: 10px">
       <div class="breadcrumb" style="margin-bottom: 0">
         <button type="button" class="crumb-btn mono" onclick={() => (path = [])}>root</button>
-        {#each path as seg, idx (`${idx}-${seg}`)}
+        {#each effectivePath as seg, idx (`${idx}-${seg}`)}
           <span class="muted">/</span>
           <button
             type="button"
             class="crumb-btn mono"
-            onclick={() => (path = path.slice(0, idx + 1))}
+            onclick={() => (path = effectivePath.slice(0, idx + 1))}
           >
             {seg}
           </button>
         {/each}
       </div>
-      <div class="row">
+      <div class="row" style="gap: 6px">
         {#if outline.length}
           <button type="button" class="btn btn-sm" onclick={() => (outlineOverride = !showOutline)}>
             {showOutline ? 'Hide tree' : 'Tree'}
           </button>
         {/if}
-        <div class="segmented">
-          {#each ['list', 'tabs', 'collapse', 'segmented'] as m (m)}
-            <button
-              type="button"
-              class="seg-btn"
-              class:active={viewMode === m}
-              onclick={() => (viewModeOverride = m as NavDisplayMode)}
-            >
-              {m}
-            </button>
+        <select
+          class="select select-sm"
+          style="width: 112px"
+          aria-label="Data display mode"
+          value={viewMode}
+          onchange={(e) => (viewModeOverride = (e.currentTarget as HTMLSelectElement).value as NavDisplayMode)}
+        >
+          {#each NAV_MODES as m (m)}
+            <option value={m}>{m}</option>
           {/each}
-        </div>
+        </select>
       </div>
     </div>
   {/if}
@@ -158,7 +220,7 @@
         <button
           type="button"
           class="tree-link mono"
-          class:active={path.length === 0}
+          class:active={effectivePath.length === 0}
           onclick={() => (path = [])}
         >
           root
@@ -167,7 +229,7 @@
           <button
             type="button"
             class="tree-link mono"
-            class:active={pathKey(path) === pathKey(node.path)}
+            class:active={pathKey(effectivePath) === pathKey(node.path)}
             style="padding-left: {6 + node.depth * 10}px"
             onclick={() => (path = node.path)}
           >
@@ -182,10 +244,13 @@
         {@const entries = Array.isArray(current)
           ? current.map((v, i) => ({ key: String(i), label: `[${i}]`, rawKey: i as string | number, val: v }))
           : Object.entries(current).map(([k, v]) => ({ key: k, label: k, rawKey: k as string | number, val: v }))}
-        <NavContainer mode={compact ? 'list' : viewMode} items={entries}>
+        <NavContainer mode={viewMode} items={entries}>
           {#snippet renderItem(item, i)}
             {@const entry = entries[i]}
             {@const isComplex = entry.val !== null && typeof entry.val === 'object'}
+            {@const fieldDef = schemaForKey(entry.rawKey)}
+            {@const childDisplay = fieldDef?.display || 'list'}
+            {@const childSchema = childSchemaFor(entry.rawKey)}
             <div class="tree-row">
               <div class="spread" style="margin-bottom: {isComplex ? 6 : 0}px">
                 <div class="row" style="flex: 1; min-width: 0; flex-wrap: nowrap">
@@ -203,12 +268,32 @@
                   {/if}
 
                   {#if !isComplex}
-                    {#if typeof entry.val === 'boolean'}
+                    {#if fieldDef?.type === 'select' && fieldDef.choices?.length}
+                      <select
+                        class="select select-sm"
+                        style="max-width: 200px"
+                        disabled={readOnly}
+                        value={entry.val ?? ''}
+                        onchange={(e) => {
+                          const txt = (e.currentTarget as HTMLSelectElement).value
+                          if (Array.isArray(current)) {
+                            const next = [...current]; next[i] = txt; updateCurrent(next)
+                          } else {
+                            updateCurrent({ ...current, [entry.rawKey]: txt })
+                          }
+                        }}
+                      >
+                        <option value="">Select...</option>
+                        {#each fieldDef.choices as choice (choice)}
+                          <option value={choice}>{choice}</option>
+                        {/each}
+                      </select>
+                    {:else if typeof entry.val === 'boolean' || fieldDef?.type === 'boolean'}
                       <label class="row small" style="gap: 5px; cursor: pointer">
                         <input
                           type="checkbox"
                           disabled={readOnly}
-                          checked={entry.val}
+                          checked={entry.val === true || String(entry.val) === 'true'}
                           onchange={(e) => {
                             const checked = (e.currentTarget as HTMLInputElement).checked
                             if (Array.isArray(current)) {
@@ -218,9 +303,9 @@
                             }
                           }}
                         />
-                        <span>{entry.val ? 'true' : 'false'}</span>
+                        <span>{entry.val === true || String(entry.val) === 'true' ? 'true' : 'false'}</span>
                       </label>
-                    {:else if typeof entry.val === 'number'}
+                    {:else if typeof entry.val === 'number' || fieldDef?.type === 'number'}
                       <input
                         type="number"
                         class="input input-sm"
@@ -236,12 +321,59 @@
                           }
                         }}
                       />
-                    {:else if typeof entry.val === 'string' && entry.val.includes('\n')}
+                    {:else if fieldDef?.type === 'color'}
+                      <div class="row" style="gap: 4px; flex-wrap: nowrap">
+                        <input
+                          type="color"
+                          disabled={readOnly}
+                          style="width: 28px; height: 26px; padding: 1px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface)"
+                          value={/^#[0-9a-fA-F]{6}$/.test(String(entry.val || '')) ? String(entry.val) : '#1f6f78'}
+                          oninput={(e) => {
+                            const txt = (e.currentTarget as HTMLInputElement).value
+                            if (Array.isArray(current)) {
+                              const next = [...current]; next[i] = txt; updateCurrent(next)
+                            } else {
+                              updateCurrent({ ...current, [entry.rawKey]: txt })
+                            }
+                          }}
+                        />
+                        <input
+                          class="input input-sm mono"
+                          style="max-width: 110px"
+                          disabled={readOnly}
+                          value={entry.val ?? ''}
+                          oninput={(e) => {
+                            const txt = (e.currentTarget as HTMLInputElement).value
+                            if (Array.isArray(current)) {
+                              const next = [...current]; next[i] = txt; updateCurrent(next)
+                            } else {
+                              updateCurrent({ ...current, [entry.rawKey]: txt })
+                            }
+                          }}
+                        />
+                      </div>
+                    {:else if fieldDef?.type === 'date'}
+                      <input
+                        type="date"
+                        class="input input-sm"
+                        style="max-width: 170px"
+                        disabled={readOnly}
+                        value={typeof entry.val === 'string' ? entry.val.slice(0, 10) : ''}
+                        oninput={(e) => {
+                          const txt = (e.currentTarget as HTMLInputElement).value
+                          if (Array.isArray(current)) {
+                            const next = [...current]; next[i] = txt; updateCurrent(next)
+                          } else {
+                            updateCurrent({ ...current, [entry.rawKey]: txt })
+                          }
+                        }}
+                      />
+                    {:else if (typeof entry.val === 'string' && entry.val.includes('\n')) || fieldDef?.type === 'text'}
                       <textarea
                         class="textarea"
                         style="min-height: 54px"
                         disabled={readOnly}
-                        value={entry.val}
+                        value={entry.val == null ? '' : String(entry.val)}
                         oninput={(e) => {
                           const txt = (e.currentTarget as HTMLTextAreaElement).value
                           if (Array.isArray(current)) {
@@ -256,7 +388,7 @@
                         class="input input-sm"
                         disabled={readOnly}
                         value={entry.val == null ? '' : String(entry.val)}
-                        placeholder={entry.val === null ? 'null' : ''}
+                        placeholder={entry.val === null ? 'null' : fieldDef?.placeholder || ''}
                         oninput={(e) => {
                           const txt = (e.currentTarget as HTMLInputElement).value
                           if (Array.isArray(current)) {
@@ -267,19 +399,38 @@
                         }}
                       />
                     {/if}
-                  {:else if !compact}
-                    <button
-                      type="button"
-                      class="btn btn-sm btn-ghost mono"
-                      onclick={() => (path = [...path, entry.rawKey])}
-                    >
-                      Open →
-                    </button>
+                  {:else}
+                    <div class="row" style="gap: 6px; flex-wrap: nowrap">
+                      {#if fieldDef?.display}
+                        <span class="small muted mono">{fieldDef.display}</span>
+                      {/if}
+                      {#if !compact}
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-ghost mono"
+                          onclick={() => (path = [...effectivePath, entry.rawKey])}
+                        >
+                          Open →
+                        </button>
+                      {/if}
+                    </div>
                   {/if}
                 </div>
 
                 {#if !readOnly}
                   <div class="row" style="gap: 2px; flex-wrap: nowrap">
+                    <select
+                      class="select select-sm mono"
+                      style="width: 78px; font-size: 11px"
+                      aria-label={`Type of ${entry.rawKey}`}
+                      title="Change value type"
+                      value={valueType(entry.val)}
+                      onchange={(e) => convertValue(entry.rawKey, (e.currentTarget as HTMLSelectElement).value)}
+                    >
+                      {#each Object.keys(DEFAULTS) as k (k)}
+                        <option value={k}>{k}</option>
+                      {/each}
+                    </select>
                     {#if Array.isArray(current)}
                       <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="Move item up" title="Move up" disabled={i === 0} onclick={() => moveItem(i, -1)}>
                         <Icon name="arrow-up" size={12} />
@@ -295,12 +446,15 @@
                 {/if}
               </div>
 
-              {#if isComplex}
+              {#if isComplex && depth < 8}
                 <div style="padding-left: 10px; border-left: 1px solid var(--border)">
                   <DataTree
                     value={entry.val}
                     {readOnly}
                     compact
+                    depth={depth + 1}
+                    displayMode={childDisplay}
+                    schemaFields={childSchema}
                     onchange={(nextChild) => {
                       if (Array.isArray(current)) {
                         const next = [...current]
@@ -318,7 +472,7 @@
         </NavContainer>
 
         {#if !readOnly}
-          <div class="row" style="margin-top: 10px">
+          <div class="row" style="margin-top: 8px">
             {#if !Array.isArray(current)}
               <input
                 class="input input-sm mono"

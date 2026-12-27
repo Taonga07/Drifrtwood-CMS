@@ -1,8 +1,9 @@
-// Secure GitHub PAT management using Web Crypto API (SubtleCrypto).
-// Never stores plaintext tokens in localStorage, never logs tokens, and never includes them in error messages.
+// Local multi-account auth & per-account GitHub PAT encryption using Web Crypto API (SubtleCrypto).
+// Never stores plaintext passwords or tokens in localStorage, never logs secrets, and wipes session state on lock.
 
-const STORAGE_KEY = 'dw.pat.enc'
-const ACCOUNT_KEY = 'dw.account'
+const LEGACY_PAT_KEY = 'dw.pat.enc'
+const LEGACY_ACCOUNT_KEY = 'dw.account'
+const ACCOUNTS_KEY = 'dw.accounts'
 const PBKDF2_ITERS = 310_000
 
 interface EncryptedBlob {
@@ -17,6 +18,7 @@ interface StoredAccount {
   username: string
   salt: string
   hash: string
+  pat?: EncryptedBlob
 }
 
 // Held strictly in JS memory — never persisted to localStorage or sessionStorage.
@@ -46,6 +48,10 @@ function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0
 }
 
+function normalizeUserKey(username: string): string {
+  return username.trim().toLowerCase()
+}
+
 async function deriveHash(password: string, salt: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   const enc = new TextEncoder()
   const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits'])
@@ -69,32 +75,100 @@ async function deriveKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): Pro
   )
 }
 
-function readAccount(): StoredAccount | null {
+function isValidBlob(v: unknown): v is EncryptedBlob {
+  return (
+    !!v &&
+    typeof v === 'object' &&
+    (v as any).v === 1 &&
+    typeof (v as any).ciphertext === 'string' &&
+    typeof (v as any).iv === 'string' &&
+    typeof (v as any).salt === 'string'
+  )
+}
+
+function isValidAccount(v: unknown): v is StoredAccount {
+  return (
+    !!v &&
+    typeof v === 'object' &&
+    (v as any).v === 1 &&
+    typeof (v as any).username === 'string' &&
+    typeof (v as any).salt === 'string' &&
+    typeof (v as any).hash === 'string' &&
+    ((v as any).pat === undefined || isValidBlob((v as any).pat))
+  )
+}
+
+function readAccounts(): Record<string, StoredAccount> {
   try {
-    const raw = localStorage.getItem(ACCOUNT_KEY)
+    const raw = localStorage.getItem(ACCOUNTS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, StoredAccount> = {}
+        for (const [k, v] of Object.entries(parsed)) {
+          if (isValidAccount(v)) out[k] = v
+        }
+        return out
+      }
+    }
+    // One-time seamless migration from legacy single-account storage.
+    const legacyRaw = localStorage.getItem(LEGACY_ACCOUNT_KEY)
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw)
+      if (isValidAccount(legacy)) {
+        let pat: EncryptedBlob | undefined
+        try {
+          const patRaw = localStorage.getItem(LEGACY_PAT_KEY)
+          if (patRaw) {
+            const parsedPat = JSON.parse(patRaw)
+            if (isValidBlob(parsedPat)) pat = parsedPat
+          }
+        } catch {}
+        const key = normalizeUserKey(legacy.username)
+        const migrated: Record<string, StoredAccount> = {
+          [key]: { ...legacy, ...(pat ? { pat } : {}) },
+        }
+        localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(migrated))
+        localStorage.removeItem(LEGACY_ACCOUNT_KEY)
+        if (pat) localStorage.removeItem(LEGACY_PAT_KEY)
+        return migrated
+      }
+    }
+  } catch {}
+  return {}
+}
+
+function writeAccounts(map: Record<string, StoredAccount>) {
+  localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(map))
+}
+
+function readActiveBlob(): EncryptedBlob | null {
+  if (memoryUser) {
+    const acct = readAccounts()[normalizeUserKey(memoryUser)]
+    return acct?.pat || null
+  }
+  try {
+    const raw = localStorage.getItem(LEGACY_PAT_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw)
-    if (
-      parsed &&
-      parsed.v === 1 &&
-      typeof parsed.username === 'string' &&
-      typeof parsed.salt === 'string' &&
-      typeof parsed.hash === 'string'
-    ) {
-      return parsed as StoredAccount
-    }
-    return null
+    return isValidBlob(parsed) ? parsed : null
   } catch {
     return null
   }
 }
 
+export function listAccounts(): string[] {
+  return Object.values(readAccounts())
+    .map((a) => a.username)
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+}
+
 export function hasAccount(): boolean {
-  return !!readAccount()
+  return listAccounts().length > 0
 }
 
 export function getStoredUsername(): string | null {
-  return readAccount()?.username || null
+  return listAccounts()[0] || null
 }
 
 export function getSessionUser(): string | null {
@@ -112,37 +186,48 @@ export async function createLocalAccount(username: string, password: string): Pr
   if (!password || password.length < 6) {
     throw new Error('Password must be at least 6 characters.')
   }
+  const map = readAccounts()
+  const key = normalizeUserKey(cleanUser)
+  if (map[key]) {
+    throw new Error(`Account "${cleanUser}" already exists. Sign in instead.`)
+  }
   const salt = new Uint8Array(new ArrayBuffer(16))
   crypto.getRandomValues(salt)
   const hash = await deriveHash(password, salt)
-  const payload: StoredAccount = {
+  map[key] = {
     v: 1,
     username: cleanUser,
     salt: toB64(salt),
     hash: toB64(hash),
   }
-  localStorage.setItem(ACCOUNT_KEY, JSON.stringify(payload))
+  writeAccounts(map)
   memoryUser = cleanUser
   memoryPass = password
+  memoryToken = ''
   return cleanUser
 }
 
-export async function verifyLocalAccount(username: string, password: string): Promise<{ username: string; unlockedGitHub: boolean }> {
-  const stored = readAccount()
-  if (!stored) throw new Error('No local account found. Create one first.')
+export async function verifyLocalAccount(
+  username: string,
+  password: string,
+): Promise<{ username: string; unlockedGitHub: boolean }> {
   const cleanUser = username.trim()
   if (!cleanUser || !password) throw new Error('Enter your username and password.')
-  const userMatches = cleanUser.toLowerCase() === stored.username.toLowerCase()
+  const map = readAccounts()
+  const stored = map[normalizeUserKey(cleanUser)]
+  if (!stored) {
+    throw new Error('Incorrect username or password.')
+  }
   const derived = await deriveHash(password, fromB64(stored.salt))
   const expected = fromB64(stored.hash)
-  const passMatches = timingSafeEqual(derived, expected)
-  if (!userMatches || !passMatches) {
+  if (!timingSafeEqual(derived, expected)) {
     throw new Error('Incorrect username or password.')
   }
   memoryUser = stored.username
   memoryPass = password
+  memoryToken = ''
   let unlockedGitHub = false
-  if (hasStoredEncryptedToken()) {
+  if (stored.pat) {
     try {
       await unlockToken(password)
       unlockedGitHub = true
@@ -153,19 +238,31 @@ export async function verifyLocalAccount(username: string, password: string): Pr
   return { username: stored.username, unlockedGitHub }
 }
 
+export async function deleteCurrentAccount(password: string): Promise<string> {
+  if (!memoryUser) throw new Error('No active account session.')
+  if (!password) throw new Error('Enter your password to confirm account deletion.')
+  const map = readAccounts()
+  const key = normalizeUserKey(memoryUser)
+  const stored = map[key]
+  if (!stored) throw new Error('Account not found.')
+  const derived = await deriveHash(password, fromB64(stored.salt))
+  const expected = fromB64(stored.hash)
+  if (!timingSafeEqual(derived, expected)) {
+    throw new Error('Incorrect password.')
+  }
+  const deletedUser = stored.username
+  delete map[key]
+  writeAccounts(map)
+  memoryUser = ''
+  memoryPass = ''
+  memoryToken = ''
+  return deletedUser
+}
+
 export function lockUserSession() {
   memoryUser = ''
   memoryPass = ''
   lockToken()
-}
-
-export function resetLocalAccount() {
-  memoryUser = ''
-  memoryPass = ''
-  clearToken()
-  try {
-    localStorage.removeItem(ACCOUNT_KEY)
-  } catch {}
 }
 
 export function getToken(): string {
@@ -173,11 +270,7 @@ export function getToken(): string {
 }
 
 export function hasStoredEncryptedToken(): boolean {
-  try {
-    return !!localStorage.getItem(STORAGE_KEY)
-  } catch {
-    return false
-  }
+  return !!readActiveBlob()
 }
 
 export function setSessionToken(token: string) {
@@ -206,22 +299,24 @@ export async function rememberEncryptedToken(token: string, passphrase: string):
     iv: toB64(iv),
     salt: toB64(salt),
   }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
+  if (memoryUser) {
+    const map = readAccounts()
+    const acctKey = normalizeUserKey(memoryUser)
+    if (map[acctKey]) {
+      map[acctKey].pat = payload
+      writeAccounts(map)
+    } else {
+      localStorage.setItem(LEGACY_PAT_KEY, JSON.stringify(payload))
+    }
+  } else {
+    localStorage.setItem(LEGACY_PAT_KEY, JSON.stringify(payload))
+  }
   setSessionToken(clean)
 }
 
 export async function unlockToken(passphrase: string): Promise<string> {
-  let raw: string | null = null
-  try {
-    raw = localStorage.getItem(STORAGE_KEY)
-  } catch {}
-  if (!raw) throw new Error('No saved encrypted token found.')
-  let parsed: EncryptedBlob
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new Error('Saved token data is corrupted. Please disconnect and reconnect GitHub.')
-  }
+  const parsed = readActiveBlob()
+  if (!parsed) throw new Error('No saved encrypted token found.')
   try {
     const key = await deriveKey(passphrase, fromB64(parsed.salt))
     const plain = await crypto.subtle.decrypt(
@@ -243,10 +338,19 @@ export function lockToken() {
   memoryToken = ''
 }
 
-// Disconnect wipes both memory and any stored encrypted GitHub token
+// Disconnect wipes both memory and the active account's stored encrypted GitHub token
 export function clearToken() {
   lockToken()
+  if (memoryUser) {
+    const map = readAccounts()
+    const acctKey = normalizeUserKey(memoryUser)
+    if (map[acctKey] && map[acctKey].pat) {
+      delete map[acctKey].pat
+      writeAccounts(map)
+    }
+    return
+  }
   try {
-    localStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(LEGACY_PAT_KEY)
   } catch {}
 }

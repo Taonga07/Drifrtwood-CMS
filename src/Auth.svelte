@@ -12,7 +12,6 @@
     openLocalSite,
     removeSite,
     replaceSite,
-    resetAccount,
     saveSite,
     signInAccount,
     signOut,
@@ -25,11 +24,11 @@
   let activeSite = $derived(getActiveSite())
 
   // Local username & password auth
+  let authTab = $state<'signin' | 'create'>(app.hasLocalAccount ? 'signin' : 'create')
   let username = $state('')
   let password = $state('')
   let confirmPassword = $state('')
   let showPassword = $state(false)
-  let confirmReset = $state(false)
 
   // GitHub PAT connect/unlock (used in mode === 'github')
   let tokenInput = $state('')
@@ -53,6 +52,8 @@
   let repoReqSeq = 0
   let lastInitKey = ''
 
+  let isCreateMode = $derived(!app.hasLocalAccount || authTab === 'create')
+
   let showRepoPicker = $derived(
     app.tokenUnlocked && (mode === 'add' || (mode === 'settings' && activeSite?.mode === 'github')),
   )
@@ -68,13 +69,18 @@
   })
 
   $effect(() => {
+    if (!app.hasLocalAccount && authTab !== 'create') {
+      authTab = 'create'
+    }
+  })
+
+  $effect(() => {
     const key = `${mode}:${activeSite?.id || ''}`
     if (key === lastInitKey) return
     lastInitKey = key
     siteErr = ''
     authErr = ''
     repoFilter = ''
-    confirmReset = false
     if (mode === 'settings' && activeSite) {
       repoInput = activeSite.repo
       selectedBranch = activeSite.branch || ''
@@ -135,10 +141,17 @@
     }
   }
 
+  function switchAuthTab(next: 'signin' | 'create') {
+    authTab = next
+    authErr = ''
+    password = ''
+    confirmPassword = ''
+  }
+
   async function handleAccountSubmit(e: SubmitEvent) {
     e.preventDefault()
     authErr = ''
-    if (!app.hasLocalAccount) {
+    if (isCreateMode) {
       if (password !== confirmPassword) {
         authErr = 'Passwords do not match.'
         return
@@ -168,15 +181,6 @@
         authBusy = false
       }
     }
-  }
-
-  function handleResetAccount() {
-    resetAccount()
-    username = ''
-    password = ''
-    confirmPassword = ''
-    confirmReset = false
-    authErr = ''
   }
 
   async function handleUnlockGitHub(e: SubmitEvent) {
@@ -341,14 +345,37 @@
 <div class="auth-wrap">
   <div class="auth-card">
     {#if mode === 'auth'}
-      <div style="margin-bottom: 16px">
-        <h1>{app.hasLocalAccount ? 'Sign in' : 'Create account'}</h1>
+      <div style="margin-bottom: 14px">
+        <h1>{isCreateMode ? 'Create account' : 'Sign in'}</h1>
         <p class="page-sub">
-          {app.hasLocalAccount
-            ? 'Enter your username and password to open Driftwood.'
-            : 'Choose a username and password to get started.'}
+          {isCreateMode
+            ? 'Choose a username and password for this account.'
+            : 'Enter your username and password to open Driftwood.'}
         </p>
       </div>
+
+      {#if app.hasLocalAccount}
+        <div class="tabs" role="tablist" aria-label="Account access" style="margin-bottom: 14px">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!isCreateMode}
+            class={['tab-btn', !isCreateMode && 'active']}
+            onclick={() => switchAuthTab('signin')}
+          >
+            Sign in
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isCreateMode}
+            class={['tab-btn', isCreateMode && 'active']}
+            onclick={() => switchAuthTab('create')}
+          >
+            Create account
+          </button>
+        </div>
+      {/if}
 
       <form class="stack" onsubmit={handleAccountSubmit}>
         <div>
@@ -358,10 +385,36 @@
             class="input"
             type="text"
             autocomplete="username"
+            list={!isCreateMode && app.accounts.length ? 'dw-accounts' : undefined}
             placeholder="Enter username"
             bind:value={username}
             required
           />
+          {#if !isCreateMode && app.accounts.length}
+            <datalist id="dw-accounts">
+              {#each app.accounts as acct (acct)}
+                <option value={acct}></option>
+              {/each}
+            </datalist>
+            <div class="row" style="gap: 4px; margin-top: 6px; flex-wrap: wrap">
+              <span class="small muted">Saved:</span>
+              {#each app.accounts as acct (acct)}
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  style={username.trim().toLowerCase() === acct.toLowerCase()
+                    ? 'color: var(--accent); font-weight: 600; padding: 2px 6px'
+                    : 'padding: 2px 6px'}
+                  onclick={() => {
+                    username = acct
+                    authErr = ''
+                  }}
+                >
+                  {acct}
+                </button>
+              {/each}
+            </div>
+          {/if}
         </div>
 
         <div>
@@ -371,8 +424,8 @@
               id="auth-pass"
               class="input"
               type={showPassword ? 'text' : 'password'}
-              autocomplete={app.hasLocalAccount ? 'current-password' : 'new-password'}
-              placeholder={app.hasLocalAccount ? 'Enter password' : 'At least 6 characters'}
+              autocomplete={isCreateMode ? 'new-password' : 'current-password'}
+              placeholder={isCreateMode ? 'At least 6 characters' : 'Enter password'}
               bind:value={password}
               required
             />
@@ -387,7 +440,7 @@
           </div>
         </div>
 
-        {#if !app.hasLocalAccount}
+        {#if isCreateMode}
           <div>
             <label class="field-label" for="auth-pass-confirm">Confirm password</label>
             <input
@@ -405,38 +458,20 @@
         {#if authErr}<div class="field-err">{authErr}</div>{/if}
 
         <button type="submit" class="btn btn-primary btn-block" disabled={authBusy}>
-          <Icon name={app.hasLocalAccount ? 'lock' : 'check'} size={14} />
+          <Icon name={isCreateMode ? 'check' : 'lock'} size={14} />
           <span>
             {#if authBusy}
-              {app.hasLocalAccount ? 'Signing in...' : 'Creating...'}
+              {isCreateMode ? 'Creating...' : 'Signing in...'}
             {:else}
-              {app.hasLocalAccount ? 'Sign in' : 'Create account'}
+              {isCreateMode ? 'Create account' : 'Sign in'}
             {/if}
           </span>
         </button>
       </form>
 
-      {#if app.hasLocalAccount}
-        <div style="margin-top: 14px; text-align: center">
-          {#if confirmReset}
-            <div class="stack" style="gap: 8px; padding-top: 10px; border-top: 1px solid var(--border)">
-              <span class="small muted">Clear this local account and any saved GitHub token?</span>
-              <div class="row" style="justify-content: center">
-                <button type="button" class="btn btn-sm" onclick={() => (confirmReset = false)}>Cancel</button>
-                <button type="button" class="btn btn-sm btn-danger" onclick={handleResetAccount}>Reset account</button>
-              </div>
-            </div>
-          {:else}
-            <button type="button" class="btn btn-ghost btn-sm muted" onclick={() => (confirmReset = true)}>
-              Reset local account
-            </button>
-          {/if}
-        </div>
-      {:else}
-        <p class="muted small" style="margin: 12px 0 0; text-align: center">
-          Stored locally in this browser with salted PBKDF2 hashing.
-        </p>
-      {/if}
+      <p class="muted small" style="margin: 12px 0 0; text-align: center">
+        Saved locally in this browser with salted PBKDF2 hashing.
+      </p>
 
     {:else if mode === 'github'}
       <div class="spread" style="margin-bottom: 12px">

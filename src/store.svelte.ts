@@ -2,15 +2,16 @@
 import {
   clearToken,
   createLocalAccount,
+  deleteCurrentAccount,
   getSessionPassword,
   getSessionUser,
   getStoredUsername,
   getToken,
   hasAccount,
   hasStoredEncryptedToken,
+  listAccounts,
   lockUserSession,
   rememberEncryptedToken,
-  resetLocalAccount,
   setSessionToken,
   unlockToken,
   verifyLocalAccount,
@@ -63,6 +64,59 @@ function lsSet(key: string, value: unknown) {
   } catch {}
 }
 
+function lsRemove(key: string) {
+  try {
+    localStorage.removeItem('dw.' + key)
+  } catch {}
+}
+
+function userKey(user?: string | null): string {
+  return (user ?? app.signedInUser ?? '').trim().toLowerCase()
+}
+
+function sitesStorageKey(user?: string | null): string {
+  const u = userKey(user)
+  return u ? `sites.${u}` : 'sites'
+}
+
+function activeSiteStorageKey(user?: string | null): string {
+  const u = userKey(user)
+  return u ? `activeSite.${u}` : 'activeSite'
+}
+
+function loadUserSites(user: string): { sites: SiteConfig[]; activeSiteId: string } {
+  const sKey = sitesStorageKey(user)
+  const aKey = activeSiteStorageKey(user)
+  let rawSites: SiteConfig[] | null = null
+  try {
+    const existing = localStorage.getItem('dw.' + sKey)
+    if (existing !== null) rawSites = JSON.parse(existing) as SiteConfig[]
+  } catch {}
+  if (rawSites === null) {
+    // Seamless one-time migration for pre-multi-account sites if first account.
+    const accts = listAccounts()
+    const isFirst = accts.length === 1 && accts[0].toLowerCase() === user.trim().toLowerCase()
+    const legacy = isFirst ? lsGet<SiteConfig[]>('sites', []) : []
+    const legacyActive = isFirst ? lsGet<string>('activeSite', '') : ''
+    if (legacy.length) {
+      lsSet(sKey, legacy)
+      lsSet(aKey, legacyActive)
+      lsRemove('sites')
+      lsRemove('activeSite')
+      return { sites: legacy, activeSiteId: legacyActive }
+    }
+    return { sites: [], activeSiteId: '' }
+  }
+  const active = lsGet<string>(aKey, '')
+  return { sites: Array.isArray(rawSites) ? rawSites : [], activeSiteId: active }
+}
+
+function persistUserSites() {
+  if (!app.signedInUser) return
+  lsSet(sitesStorageKey(), app.sites)
+  lsSet(activeSiteStorageKey(), app.activeSiteId)
+}
+
 export function go(route: string) {
   location.hash = '#' + route
 }
@@ -72,8 +126,8 @@ let loadReqId = 0
 let activeAdapter: RepoAdapter | null = null
 
 export const app = $state({
-  sites: lsGet<SiteConfig[]>('sites', []),
-  activeSiteId: lsGet<string>('activeSite', ''),
+  sites: [] as SiteConfig[],
+  activeSiteId: '' as string,
   branch: '' as string,
   at: undefined as string | undefined,
   repo: null as RepoState | null,
@@ -89,6 +143,7 @@ export const app = $state({
   tokenUnlocked: !!getToken(),
   hasEncryptedToken: hasStoredEncryptedToken(),
   signedInUser: getSessionUser(),
+  accounts: listAccounts(),
   hasLocalAccount: hasAccount(),
   storedUsername: getStoredUsername() || '',
   needsReconnect: false,
@@ -201,37 +256,65 @@ export function setDark(v: boolean) {
 }
 
 // --- Auth & Token Management ---
+function syncAccountState(user: string | null) {
+  app.signedInUser = user
+  app.accounts = listAccounts()
+  app.hasLocalAccount = app.accounts.length > 0
+  app.storedUsername = user || app.accounts[0] || ''
+  app.tokenUnlocked = !!getToken()
+  app.hasEncryptedToken = hasStoredEncryptedToken()
+  if (user) {
+    const loaded = loadUserSites(user)
+    app.sites = loaded.sites
+    app.activeSiteId = loaded.activeSiteId
+  } else {
+    app.sites = []
+    app.activeSiteId = ''
+  }
+}
+
 export async function createAccount(username: string, password: string) {
   const user = await createLocalAccount(username, password)
-  app.signedInUser = user
-  app.hasLocalAccount = true
-  app.storedUsername = user
-  notify(`Welcome, ${user}.`, 'ok')
+  app.repo = null
+  app.bucket = { drafts: {}, staged: [] }
+  app.metaCache = {}
+  activeAdapter = null
+  syncAccountState(user)
+  notify(`Account created. Welcome, ${user}.`, 'ok')
 }
 
 export async function signInAccount(username: string, password: string) {
   const res = await verifyLocalAccount(username, password)
-  app.signedInUser = res.username
-  app.storedUsername = res.username
-  app.tokenUnlocked = !!getToken()
+  app.repo = null
+  app.bucket = { drafts: {}, staged: [] }
+  app.metaCache = {}
+  activeAdapter = null
+  syncAccountState(res.username)
   notify(
     res.unlockedGitHub ? `Signed in as ${res.username} (GitHub unlocked).` : `Signed in as ${res.username}.`,
     'ok',
   )
 }
 
-export function resetAccount() {
-  resetLocalAccount()
-  app.signedInUser = null
-  app.hasLocalAccount = false
-  app.storedUsername = ''
-  app.tokenUnlocked = false
-  app.hasEncryptedToken = false
+export async function deleteAccount(password: string) {
+  const currentSites = [...app.sites]
+  const deletedUser = await deleteCurrentAccount(password)
+  for (const s of currentSites) {
+    if (s.mode === 'local') {
+      try { await deleteHandle(s.id) } catch {}
+    }
+  }
+  lsRemove(sitesStorageKey(deletedUser))
+  lsRemove(activeSiteStorageKey(deletedUser))
+  app.quickOpen = false
+  app.sidebarOpen = false
   app.repo = null
   app.bucket = { drafts: {}, staged: [] }
   app.metaCache = {}
+  app.needsReconnect = false
   activeAdapter = null
-  notify('Local account cleared.', 'ok')
+  syncAccountState(null)
+  notify(`Deleted account "${deletedUser}".`, 'ok')
 }
 
 export async function connectGitHubToken(token: string) {
@@ -266,14 +349,14 @@ export async function unlockSavedToken(passphrase: string) {
 
 export function lockSession() {
   lockUserSession()
-  app.signedInUser = null
-  app.tokenUnlocked = false
   app.quickOpen = false
   app.sidebarOpen = false
   app.repo = null
   app.bucket = { drafts: {}, staged: [] }
   app.metaCache = {}
+  app.needsReconnect = false
   activeAdapter = null
+  syncAccountState(null)
   notify('Session locked.', 'ok')
 }
 
@@ -286,11 +369,15 @@ export function signOut() {
 }
 
 // --- Sites & Connection ---
+export function setActiveSiteId(id: string) {
+  app.activeSiteId = id
+  persistUserSites()
+}
+
 export function saveSite(site: SiteConfig) {
   app.sites = [...app.sites.filter((s) => s.id !== site.id), site]
-  lsSet('sites', app.sites)
   app.activeSiteId = site.id
-  lsSet('activeSite', site.id)
+  persistUserSites()
   if (app.repo && app.repo.site.id === site.id) {
     app.repo.site = site
   }
@@ -306,20 +393,18 @@ export function replaceSite(oldId: string, site: SiteConfig) {
   } else {
     app.sites = [...rest, site]
   }
-  lsSet('sites', app.sites)
   app.activeSiteId = site.id
-  lsSet('activeSite', site.id)
+  persistUserSites()
 }
 
 export async function removeSite(id: string) {
   const site = app.sites.find((s) => s.id === id)
   if (site?.mode === 'local') await deleteHandle(id)
   app.sites = app.sites.filter((s) => s.id !== id)
-  lsSet('sites', app.sites)
   if (app.activeSiteId === id) {
     const next = app.sites[0]
     app.activeSiteId = next?.id || ''
-    lsSet('activeSite', app.activeSiteId)
+    persistUserSites()
     app.repo = null
     app.bucket = { drafts: {}, staged: [] }
     app.metaCache = {}
@@ -331,6 +416,8 @@ export async function removeSite(id: string) {
     } else {
       go('sites')
     }
+  } else {
+    persistUserSites()
   }
   notify('Site removed.', 'ok')
 }

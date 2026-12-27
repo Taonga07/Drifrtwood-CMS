@@ -2,6 +2,7 @@
   import DataTree from './DataTree.svelte'
   import Field from './Field.svelte'
   import Icon from './Icon.svelte'
+  import NavContainer from './NavContainer.svelte'
   import ShortcodeNodeView from './ShortcodeNode.svelte'
   import {
     clone,
@@ -556,23 +557,43 @@
           <button type="button" class="btn btn-sm" style="margin-left: 8px" onclick={() => (mode = 'raw')}>Fix in Raw</button>
         </div>
       {:else if dataView === 'form' && matchedDataSchema?.fields?.length && dataParsed.value && typeof dataParsed.value === 'object' && !Array.isArray(dataParsed.value)}
-        <div class="grid-form">
-          {#each matchedDataSchema.fields as f (f.key)}
-            <Field
-              field={f}
-              disabled={readOnly}
-              bind:value={
-                () => dataParsed!.value[f.key],
-                (v) => persistText(stringifyDataFile({ ...dataParsed!.value, [f.key]: v }, dataFormat!))
-              }
-            />
-          {/each}
-        </div>
+        {@const formItems = matchedDataSchema.fields.filter((f) => f.key).map((f) => ({ key: f.key, label: f.label || f.key, field: f }))}
+        {#if (matchedDataSchema.display || 'list') === 'list'}
+          <div class="grid-form">
+            {#each formItems as item (item.key)}
+              <Field
+                field={item.field}
+                disabled={readOnly}
+                bind:value={
+                  () => dataParsed!.value[item.key],
+                  (v) => persistText(stringifyDataFile({ ...dataParsed!.value, [item.key]: v }, dataFormat!))
+                }
+              />
+            {/each}
+          </div>
+        {:else}
+          <NavContainer mode={matchedDataSchema.display || 'list'} items={formItems}>
+            {#snippet renderItem(item)}
+              {@const f = formItems.find((x) => x.key === item.key)?.field}
+              {#if f}
+                <Field
+                  field={f}
+                  disabled={readOnly}
+                  bind:value={
+                    () => dataParsed!.value[f.key],
+                    (v) => persistText(stringifyDataFile({ ...dataParsed!.value, [f.key]: v }, dataFormat!))
+                  }
+                />
+              {/if}
+            {/snippet}
+          </NavContainer>
+        {/if}
       {:else}
         <DataTree
           value={dataParsed.value}
           {readOnly}
           displayMode={matchedDataSchema?.display || 'list'}
+          schemaFields={matchedDataSchema?.fields}
           onchange={(next) => persistText(stringifyDataFile(next, dataFormat!))}
         />
       {/if}

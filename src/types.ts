@@ -7,6 +7,7 @@ export type FieldType =
   | 'list'
   | 'select'
   | 'color'
+  | 'object'
 
 export type FrontmatterFormat = 'yaml' | 'toml' | 'json'
 export type EditorMode = 'gui' | 'raw'
@@ -16,11 +17,13 @@ export interface FieldSchema {
   key: string
   label?: string
   type?: FieldType
+  display?: NavDisplayMode
   choices?: string[]
-  default?: string | number | boolean | string[]
+  default?: string | number | boolean | any[] | Record<string, any>
   placeholder?: string
   pattern?: string
   required?: boolean
+  fields?: FieldSchema[]
 }
 
 export type FilterOp = 'contains' | 'equals' | 'not_equals' | 'regex' | 'exists'

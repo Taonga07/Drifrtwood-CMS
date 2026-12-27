@@ -1,23 +1,44 @@
-// Infer collections, data file schemas, and shortcode schemas from repository files
+// Infer collections, data file schemas, template schemas, and shortcode schemas from repository files
 import { detectDataFormat, parseDataFile, splitFrontmatter } from './frontmatter'
 import { params, parse } from './shortcodes'
-import type { CmsConfig, DataFileSchema, FieldSchema, ShortcodeNode, ShortcodeSchema } from './types'
+import type { CmsConfig, DataFileSchema, FieldSchema, ShortcodeNode, ShortcodeSchema, TemplateSchema } from './types'
 
 const label = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/[-_]/g, ' ')
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const isPlainObject = (v: unknown): v is Record<string, any> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)
 
-function guessField(key: string, values: any[]): FieldSchema {
-  const out: FieldSchema = { key, label: label(key), type: 'string' }
+function inferFieldsFromObjects(objects: Record<string, any>[], depth: number): FieldSchema[] {
+  const seen: Record<string, any[]> = {}
+  for (const obj of objects) {
+    for (const [k, v] of Object.entries(obj)) {
+      if (v != null) (seen[k] ||= []).push(v)
+    }
+  }
+  return Object.entries(seen).map(([k, vals]) => guessField(k, vals, depth))
+}
+
+function guessField(key: string, values: any[], depth = 0): FieldSchema {
+  const out: FieldSchema = { key, label: label(key), type: 'string', display: 'list' }
   if (!values.length) return out
   const all = (test: (v: any) => boolean) => values.every(test)
   if (all((v) => typeof v === 'boolean' || (typeof v === 'string' && /^(true|false)$/i.test(v)))) {
     out.type = 'boolean'
   } else if (all((v) => typeof v === 'number' && Number.isFinite(v))) {
     out.type = 'number'
+  } else if (all(isPlainObject)) {
+    out.type = 'object'
+    if (depth < 5) {
+      out.fields = inferFieldsFromObjects(values, depth + 1)
+    }
   } else if (all(Array.isArray)) {
     out.type = 'list'
+    if (depth < 5) {
+      const itemObjs = values.flat().filter(isPlainObject)
+      if (itemObjs.length) {
+        out.fields = inferFieldsFromObjects(itemObjs, depth + 1)
+      }
+    }
   } else if (all((v) => v instanceof Date || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)))) {
     out.type = 'date'
   } else if (all((v) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v))) {
@@ -166,6 +187,91 @@ export async function inferSchemas(
     }),
   )
 
+  // Infer template schemas from layout templates (excluding shortcodes)
+  const templateSchemas: Record<string, TemplateSchema> = { ...(schema.templateSchemas || {}) }
+  const templateRe = new RegExp(`^${escRe(layoutsRoot)}/(?!_?shortcodes/).+\\.html$`)
+  const mergeNestedFields = (base: FieldSchema[] = [], incoming: FieldSchema[]): FieldSchema[] => {
+    const out = base.map((f) => ({ ...f, ...(f.fields ? { fields: [...f.fields] } : {}) }))
+    for (const inf of incoming) {
+      const idx = out.findIndex((f) => f.key === inf.key)
+      if (idx === -1) {
+        out.push(inf)
+      } else if (inf.fields?.length) {
+        out[idx] = {
+          ...out[idx],
+          type: out[idx].type === 'list' ? 'list' : 'object',
+          fields: mergeNestedFields(out[idx].fields, inf.fields),
+        }
+      }
+    }
+    return out
+  }
+  const addTemplatePath = (target: FieldSchema[], parts: string[], inferredType?: FieldSchema['type']) => {
+    if (!parts.length) return
+    const [head, ...rest] = parts
+    let existing = target.find((f) => f.key === head)
+    if (!existing) {
+      existing = {
+        key: head,
+        label: label(head),
+        type: rest.length ? 'object' : inferredType || 'string',
+        display: 'list',
+      }
+      target.push(existing)
+    }
+    if (rest.length) {
+      if (existing.type !== 'list') existing.type = 'object'
+      existing.fields ||= []
+      addTemplatePath(existing.fields, rest, inferredType)
+    } else if (inferredType && existing.type === 'string') {
+      existing.type = inferredType
+    }
+  }
+  const KNOWN_PAGE_FIELDS: [RegExp, string, FieldSchema['type']][] = [
+    [/(?:^|[\s({|])\.Title\b/, 'title', 'string'],
+    [/(?:^|[\s({|])\.Description\b/, 'description', 'text'],
+    [/(?:^|[\s({|])\.Summary\b/, 'summary', 'text'],
+    [/(?:^|[\s({|])\.Date\b/, 'date', 'date'],
+    [/(?:^|[\s({|])\.Draft\b/, 'draft', 'boolean'],
+    [/(?:^|[\s({|])\.Tags\b/, 'tags', 'list'],
+    [/(?:^|[\s({|])\.Categories\b/, 'categories', 'list'],
+    [/(?:^|[\s({|])\.Slug\b/, 'slug', 'string'],
+  ]
+
+  for (const path of paths.filter((p) => templateRe.test(p)).slice(0, 80)) {
+    const rawTpl = await readSafe(path)
+    if (rawTpl == null) continue
+    // Strip Hugo template comments so our own schema comment header isn't rescanned
+    const tpl = rawTpl.replace(/\{\{-?\s*\/\*[\s\S]*?\*\/\s*-?\}\}/g, '')
+    const inferred: FieldSchema[] = []
+    for (const [re, key, type] of KNOWN_PAGE_FIELDS) {
+      if (re.test(tpl)) addTemplatePath(inferred, [key], type)
+    }
+    // Range over .Params.* implies a list field
+    for (const m of tpl.matchAll(/\brange\s+(?:\$|\.(?:Page|Site))?\.Params\.([\w-]+(?:\.[\w-]+)*)/g)) {
+      addTemplatePath(inferred, m[1].split('.'), 'list')
+    }
+    // Dotted .Params.a.b.c references
+    for (const m of tpl.matchAll(/(?:\$|\.(?:Page))?\.Params\.([\w-]+(?:\.[\w-]+)*)/g)) {
+      const full = m[1]
+      if (full.toLowerCase() === 'get') continue
+      addTemplatePath(inferred, full.split('.'))
+    }
+    // String-keyed .Param "x", .Params.Get "x", index .Params "x"
+    for (const m of tpl.matchAll(/(?:\.Param\s+|\.Params\.Get\s+|index\s+(?:\$|\.Page)?\.Params\s+)["']([\w.-]+)["']/g)) {
+      addTemplatePath(inferred, m[1].split('.'))
+    }
+    const existing = templateSchemas[path]
+    const cleanRel = path.replace(new RegExp(`^${escRe(layoutsRoot)}/`), '').replace(/\.html$/i, '')
+    templateSchemas[path] = {
+      label: existing?.label || cleanRel,
+      display: existing?.display || 'list',
+      description: existing?.description || '',
+      ...existing,
+      fields: mergeNestedFields(existing?.fields, inferred),
+    }
+  }
+
   // Infer shortcode schemas from layouts and theme layouts
   const shortcodes: Record<string, ShortcodeSchema> = { ...schema.shortcodeSchemas }
   const siteScRe = new RegExp(`^${escRe(layoutsRoot)}/_?shortcodes/(.+)\\.html$`)
@@ -184,7 +290,7 @@ export async function inferSchemas(
   }
   for (const [name, seen] of Object.entries(usage)) {
     const guessed = Object.entries(seen).map(([k, v]) =>
-      v.length ? guessField(k, v) : { key: k, label: label(k), type: 'string' as const },
+      v.length ? guessField(k, v) : { key: k, label: label(k), type: 'string' as const, display: 'list' as const },
     )
     shortcodes[name] = { ...shortcodes[name], params: merge(shortcodes[name]?.params, guessed, 'key') }
   }
@@ -197,5 +303,12 @@ export async function inferSchemas(
     'collectionId',
   )
 
-  return { ...schema, collections: updatedCollections, dataSchemas, shortcodeSchemas: shortcodes, widgets }
+  return {
+    ...schema,
+    collections: updatedCollections,
+    dataSchemas,
+    templateSchemas,
+    shortcodeSchemas: shortcodes,
+    widgets,
+  }
 }

@@ -9,6 +9,7 @@
   import {
     allPaths,
     app,
+    deleteAccount,
     getActiveSite,
     getConflicts,
     getEffectiveSchema,
@@ -18,12 +19,17 @@
     loadSite,
     lockSession,
     openLocalSite,
+    setActiveSiteId,
     setDark,
     signOut,
   } from './store.svelte'
   import type { CollectionSchema } from './types'
 
   let menu = $state<null | 'site' | 'branch' | 'user'>(null)
+  let deleteAcctOpen = $state(false)
+  let deleteAcctPass = $state('')
+  let deleteAcctErr = $state('')
+  let deleteAcctBusy = $state(false)
   let route = $derived(getRoute())
   let activeSite = $derived(getActiveSite())
   let schema = $derived(getEffectiveSchema())
@@ -97,12 +103,36 @@
     const site = app.sites.find((s) => s.id === id)
     if (!site) return
     app.needsReconnect = false
-    app.activeSiteId = id
-    try {
-      localStorage.setItem('dw.activeSite', JSON.stringify(id))
-    } catch {}
+    setActiveSiteId(id)
     await loadSite(site)
     go('dash')
+  }
+
+  function openDeleteAccountModal() {
+    menu = null
+    deleteAcctPass = ''
+    deleteAcctErr = ''
+    deleteAcctOpen = true
+  }
+
+  async function handleDeleteAccountSubmit(e: SubmitEvent) {
+    e.preventDefault()
+    if (!deleteAcctPass) {
+      deleteAcctErr = 'Enter your password to confirm.'
+      return
+    }
+    deleteAcctBusy = true
+    deleteAcctErr = ''
+    try {
+      await deleteAccount(deleteAcctPass)
+      deleteAcctOpen = false
+      deleteAcctPass = ''
+      go('auth')
+    } catch (err: any) {
+      deleteAcctErr = err?.message || 'Could not delete account.'
+    } finally {
+      deleteAcctBusy = false
+    }
   }
 
   let showAuth = $derived(!app.signedInUser)
@@ -116,6 +146,11 @@
       e.preventDefault()
       app.quickOpen = !app.quickOpen
     } else if (e.key === 'Escape') {
+      if (deleteAcctOpen && !deleteAcctBusy) {
+        deleteAcctOpen = false
+        deleteAcctPass = ''
+        deleteAcctErr = ''
+      }
       app.quickOpen = false
       menu = null
       app.sidebarOpen = false
@@ -327,8 +362,11 @@
                   <span class="nav-label"><Icon name="github" size={14} /><span>Connect GitHub</span></span>
                 </button>
               {/if}
-              <button type="button" class="drop-item danger" onclick={() => { menu = null; lockSession() }}>
+              <button type="button" class="drop-item" onclick={() => { menu = null; lockSession() }}>
                 <span class="nav-label"><Icon name="logout" size={14} /><span>Lock & sign out</span></span>
+              </button>
+              <button type="button" class="drop-item danger" onclick={openDeleteAccountModal}>
+                <span class="nav-label"><Icon name="trash" size={14} /><span>Delete account</span></span>
               </button>
             </div>
           {/if}
@@ -445,6 +483,68 @@
 
 {#if app.signedInUser}
   <QuickOpen />
+{/if}
+
+{#if deleteAcctOpen}
+  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+  <div
+    class="backdrop"
+    onclick={() => {
+      if (!deleteAcctBusy) {
+        deleteAcctOpen = false
+        deleteAcctPass = ''
+        deleteAcctErr = ''
+      }
+    }}
+  >
+    <div
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      style="max-width: 420px"
+      onclick={(e) => e.stopPropagation()}
+    >
+      <h2 style="margin-bottom: 8px">Delete account?</h2>
+      <p class="muted small" style="margin: 0 0 14px">
+        Enter the password for <strong>{app.signedInUser}</strong> to permanently delete this account, its saved sites list, and its encrypted GitHub token from this browser. Files on disk and GitHub will not be deleted.
+      </p>
+      <form class="stack" onsubmit={handleDeleteAccountSubmit}>
+        <div>
+          <label class="field-label" for="delete-acct-pass">Password</label>
+          <input
+            id="delete-acct-pass"
+            class="input"
+            type="password"
+            autocomplete="current-password"
+            placeholder="Confirm password"
+            bind:value={deleteAcctPass}
+            disabled={deleteAcctBusy}
+            required
+          />
+        </div>
+        {#if deleteAcctErr}<div class="field-err">{deleteAcctErr}</div>{/if}
+        <div class="row" style="justify-content: flex-end">
+          <button
+            type="button"
+            class="btn btn-sm"
+            disabled={deleteAcctBusy}
+            onclick={() => {
+              deleteAcctOpen = false
+              deleteAcctPass = ''
+              deleteAcctErr = ''
+            }}
+          >
+            Cancel
+          </button>
+          <button type="submit" class="btn btn-sm btn-danger" disabled={deleteAcctBusy}>
+            <Icon name="trash" size={13} />
+            <span>{deleteAcctBusy ? 'Deleting...' : 'Delete account'}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
 {/if}
 
 {#if app.toasts.length}

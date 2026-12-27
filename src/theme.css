@@ -772,6 +772,39 @@ body.dark .editor-footer {
 .tree-row { padding: 7px 0; border-bottom: 1px solid var(--border); }
 .tree-row:last-child { border-bottom: 0; }
 
+/* Nested schema fields & data field containers */
+.field-span { grid-column: 1 / -1; }
+.schema-field-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.schema-field-item.nested {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.schema-field-item.nested:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.nested-fields {
+  margin-left: 12px;
+  padding: 8px 0 2px 10px;
+  border-left: 2px solid var(--border);
+}
+.nested-field-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 10px;
+}
+.nested-item-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 10px;
+}
+
 /* Toasts */
 .toasts { position: fixed; bottom: 16px; right: 16px; z-index: 100; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
 .toast {
