@@ -4,14 +4,15 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "jsx": "react-jsx",
     "strict": false,
-    "noUnusedLocals": true,
+    "noUnusedLocals": false,
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
-    "esModuleInterop": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "allowJs": true,
+    "checkJs": false
   },
-  "include": ["src"]
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
+  "include": ["src/**/*.ts", "src/**/*.svelte"]
 }

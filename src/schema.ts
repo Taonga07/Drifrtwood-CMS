@@ -1,44 +1,61 @@
-// Schemas live as front matter in a Hugo comment at the top of each layout:
-//   {{/* ---\nfields: ...\n--- */}}
-// Hugo strips comments, so the built site is unaffected.
+// Schemas live inside a Hugo comment at the top of existing layout files:
+//   {{- /*
+//   ---
+//   display: tabs
+//   ---
+//   */ -}}
+// Hugo strips comments so the built site is unaffected.
+// Never create a layout file solely to hold a schema.
 import yaml from 'js-yaml'
-import { SCHEMA_PATH } from './store'
+import { SCHEMA_PATH } from './frontmatter'
+import type { CmsConfig } from './types'
 
-const HEADER = /^\{\{-?\s*\/\*\s*---\n([\s\S]*?)\n---\s*\*\/\s*-?\}\}\n?/
+const HEADER = /^\{\{-?\s*\/\*\s*---\r?\n([\s\S]*?)\r?\n---\s*\*\/\s*-?\}\}\r?\n?/
 const SHORTCODE = /^layouts\/_?shortcodes\/(.+)\.html$/
 const SECTION = /^layouts\/([^_/][^/]*)\/(single|list)\.html$/
+
 export const isLayout = (path: string) => SHORTCODE.test(path) || SECTION.test(path)
 
-const readHeader = (text: string): any => {
+function readHeader(text: string): Record<string, any> | null {
   try {
     const m = text.match(HEADER)
-    return m && yaml.load(m[1])
+    if (!m) return null
+    const parsed = yaml.load(m[1], { schema: yaml.JSON_SCHEMA })
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, any>)
+      : null
   } catch {
     return null
   }
 }
-const writeHeader = (text: string, data: object) =>
-  `{{- /*\n---\n${yaml.dump(data).trim()}\n---\n*/ -}}\n` + text.replace(HEADER, '')
 
-export function applyLayouts(schema: any, texts: Record<string, string>) {
+function writeHeader(text: string, data: object): string {
+  return `{{- /*\n---\n${yaml.dump(data).trim()}\n---\n*/ -}}\n` + text.replace(HEADER, '')
+}
+
+export function applyLayouts(schema: CmsConfig, texts: Record<string, string>): CmsConfig {
   const next = structuredClone(schema)
   for (const [path, text] of Object.entries(texts)) {
     if (!isLayout(path)) continue
     const data = readHeader(text)
     if (!data) continue
-    const name = path.match(SHORTCODE)?.[1]
-    if (name) (next.shortcodeSchemas ||= {})[name] = data
-    else {
-      const collection = next.collections.find((c) => c.id === path.match(SECTION)[1])
-      if (collection) Object.assign(collection, data)
+    const scName = path.match(SHORTCODE)?.[1]
+    if (scName) {
+      next.shortcodeSchemas[scName] = { ...next.shortcodeSchemas[scName], ...data }
+    } else {
+      const colId = path.match(SECTION)?.[1]
+      const col = next.collections.find((c) => c.id === colId)
+      if (col) Object.assign(col, data)
     }
   }
   return next
 }
 
-// Returns the files to change. Anything without a layout stays in schemas.json:
-// creating a layout just to hold a schema would override the theme's template.
-export async function layoutChanges(schema: any, files: object, read: (path: string) => Promise<string>) {
+export async function layoutChanges(
+  schema: CmsConfig,
+  files: Record<string, string>,
+  read: (path: string) => Promise<string>,
+): Promise<Record<string, string>> {
   const json = structuredClone(schema)
   const changes: Record<string, string> = {}
   const paths = Object.keys(files)
@@ -47,20 +64,20 @@ export async function layoutChanges(schema: any, files: object, read: (path: str
     const after = writeHeader(before, data)
     if (after !== before) changes[path] = after
   }
-  for (const [name, data] of Object.entries<any>(json.shortcodeSchemas || {})) {
+  for (const [name, data] of Object.entries(json.shortcodeSchemas || {})) {
     const path = paths.find((p) => p.match(SHORTCODE)?.[1] === name)
     if (!path) continue
     await put(path, data)
     delete json.shortcodeSchemas[name]
   }
-  for (const collection of json.collections) {
+  for (const col of json.collections) {
     const found = paths
-      .filter((p) => p.match(SECTION)?.[1] === collection.id)
+      .filter((p) => p.match(SECTION)?.[1] === col.id)
       .sort()
-      .reverse() // single first
-    if (!found.length || !collection.fields) continue
-    await put(found[0], { fields: collection.fields })
-    delete collection.fields
+      .reverse()
+    if (!found.length || !col.fields?.length) continue
+    await put(found[0], { fields: col.fields })
+    delete col.fields
   }
   changes[SCHEMA_PATH] = JSON.stringify(json, null, 2) + '\n'
   return changes

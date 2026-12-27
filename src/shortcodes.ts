@@ -80,7 +80,7 @@ export function create(name: string, schema?: ShortcodeSchema): ShortcodeNode {
     kids: selfClosing ? [] : ['\n'],
     close: selfClosing ? '' : `{{< /${name} >}}`,
   }
-  const init = Object.fromEntries((schema?.params || []).map((p) => [p.key, p.defaultValue ?? '']))
+  const init = Object.fromEntries((schema?.params || []).map((p) => [p.key, p.default ?? '']))
   setParams(node, init)
   return node
 }

@@ -1,49 +1,67 @@
-import type { ThemeConfig } from 'antd'
+export type FieldType =
+  | 'string'
+  | 'text'
+  | 'number'
+  | 'boolean'
+  | 'date'
+  | 'list'
+  | 'select'
+  | 'color'
 
-export type FieldType = 'string' | 'text' | 'number' | 'boolean' | 'date' | 'list' | 'select' | 'color'
 export type FrontmatterFormat = 'yaml' | 'toml' | 'json'
 export type EditorMode = 'gui' | 'raw'
+export type NavDisplayMode = 'list' | 'tabs' | 'collapse' | 'steps' | 'menu' | 'segmented'
 
 export interface FieldSchema {
   key: string
   label?: string
   type?: FieldType
-  options?: string[]
-  defaultValue?: string | number | boolean | string[]
+  choices?: string[]
+  default?: string | number | boolean | string[]
   placeholder?: string
   pattern?: string
   required?: boolean
 }
 
+export type FilterOp = 'contains' | 'equals' | 'not_equals' | 'regex' | 'exists'
+export type FilterTarget = 'path' | 'title' | 'ext' | 'status' | 'frontmatter'
+
+export interface FilterRule {
+  id: string
+  mode: 'include' | 'exclude'
+  target: FilterTarget
+  field?: string // used when target === 'frontmatter'
+  op: FilterOp
+  value: string
+  isRegex?: boolean
+}
+
 export interface CollectionSchema {
   id: string
   label: string
-  pathPrefix: string
-  visible?: boolean
   group?: string
-  description?: string
-  fields?: FieldSchema[]
-}
-
-export interface DataFileSchema {
-  label?: string
-  description?: string
-  fields?: FieldSchema[]
-}
-
-export interface TemplateSchema {
-  id: string
-  label: string
-  match: string
+  visible?: boolean
+  pathPrefix: string
+  newFilePath?: string
+  exclude?: string[]
+  filters?: FilterRule[]
+  filterLogic?: 'AND' | 'OR'
   description?: string
   fields?: FieldSchema[]
 }
 
 export interface ShortcodeSchema {
   selfClosing?: boolean
-  display?: 'list' | 'tabs' | 'collapse' | 'steps' | 'menu' | 'segmented'
+  display?: NavDisplayMode
   description?: string
   params?: FieldSchema[]
+}
+
+export interface DataFileSchema {
+  label?: string
+  description?: string
+  display?: NavDisplayMode
+  fields?: FieldSchema[]
 }
 
 export interface DashboardWidget {
@@ -54,9 +72,14 @@ export interface DashboardWidget {
 export interface CmsThemeConfig {
   compact?: boolean
   wireframe?: boolean
-  token?: Record<string, string | number | boolean>
-  darkToken?: Record<string, string | number | boolean>
-  components?: ThemeConfig['components']
+  accent?: string
+  darkAccent?: string
+  radius?: number
+  spacing?: number
+  fontSize?: number
+  fontFamily?: string
+  token?: Record<string, string | number>
+  darkToken?: Record<string, string | number>
 }
 
 export interface CmsConfig {
@@ -70,39 +93,77 @@ export interface CmsConfig {
   theme?: CmsThemeConfig
   collections: CollectionSchema[]
   dataSchemas?: Record<string, DataFileSchema>
-  templateSchemas?: TemplateSchema[]
   shortcodeSchemas: Record<string, ShortcodeSchema>
-  dashboardWidgets: DashboardWidget[]
+  widgets: DashboardWidget[]
 }
 
 export interface SiteConfig {
-  repo: string
+  id: string
+  mode: 'github' | 'local'
+  repo: string // owner/repo for GitHub, or folder name for local
   url?: string
   branch?: string
+  hasGit?: boolean
 }
 
-export interface GitHubBranch {
+export interface BranchInfo {
   name: string
-  commit?: { sha: string }
+  sha?: string
 }
 
-export interface GitHubCommit {
+export interface CommitInfo {
   sha: string
-  commit: { message: string; author?: { date?: string; name?: string } }
+  message: string
+  author?: string
+  date?: string
+}
+
+export type DraftKind = 'edit' | 'create' | 'delete' | 'move'
+
+export interface DraftEntry {
+  kind: DraftKind
+  content?: string
+  base64?: boolean // for pasted/uploaded binary assets
+  baseSha: string | null
+  fromPath?: string // for moves/renames
+  updatedAt: number
+}
+
+export interface DraftBucket {
+  drafts: Record<string, DraftEntry>
+  staged: string[]
 }
 
 export interface RepoState {
-  site: string
+  site: SiteConfig
   branch: string
-  at?: string
-  branches: GitHubBranch[]
-  commits: GitHubCommit[]
-  layouts: Record<string, string>
-  files: Record<string, string>
+  at?: string // commit SHA when viewing history read-only
+  branches: BranchInfo[]
+  commits: CommitInfo[]
+  files: Record<string, string> // path -> sha
   sizes: Record<string, number>
-  local?: boolean
+  layouts: Record<string, string>
+  hasGit?: boolean
   readonly?: boolean
   schema: CmsConfig
+}
+
+export interface RepoAdapter {
+  readonly mode: 'github' | 'local'
+  readFile(path: string, sha?: string): Promise<string>
+  writeFile(path: string, content: string, base64?: boolean): Promise<void>
+  deleteFile(path: string): Promise<void>
+  listTree(branch?: string, at?: string): Promise<{
+    branch: string
+    branches: BranchInfo[]
+    commits: CommitInfo[]
+    files: Record<string, string>
+    sizes: Record<string, number>
+    hasGit?: boolean
+    readonly?: boolean
+  }>
+  commit(drafts: Record<string, DraftEntry>, staged: string[], message: string): Promise<string>
+  history(branch: string): Promise<CommitInfo[]>
 }
 
 export interface ShortcodeNode {
@@ -113,54 +174,31 @@ export interface ShortcodeNode {
   close: string
 }
 
-export interface DraftBucket {
-  drafts: Record<string, string>
-  baseShas: Record<string, string | null>
-  staged: string[]
+export type BlockType =
+  | 'text'
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'ul'
+  | 'ol'
+  | 'quote'
+  | 'code'
+  | 'table'
+  | 'divider'
+  | 'html'
+  | 'shortcode'
+  | 'data'
+
+export interface EditorBlock {
+  id: string
+  type: BlockType
+  content: string
+  lang?: string
 }
 
-export const ANTD_COMPONENTS = [
-  'Alert',
-  'Avatar',
-  'Badge',
-  'Breadcrumb',
-  'Button',
-  'Card',
-  'Checkbox',
-  'Collapse',
-  'DatePicker',
-  'Descriptions',
-  'Divider',
-  'Drawer',
-  'Dropdown',
-  'Empty',
-  'Form',
-  'Input',
-  'InputNumber',
-  'Layout',
-  'List',
-  'Menu',
-  'Message',
-  'Modal',
-  'Notification',
-  'Pagination',
-  'Popconfirm',
-  'Popover',
-  'Radio',
-  'Segmented',
-  'Select',
-  'Skeleton',
-  'Slider',
-  'Space',
-  'Spin',
-  'Statistic',
-  'Steps',
-  'Switch',
-  'Table',
-  'Tabs',
-  'Tag',
-  'Tooltip',
-  'Tree',
-  'Typography',
-  'Upload',
-] as const
+export interface FileMeta {
+  title?: string
+  date?: string
+  draft?: boolean
+  [key: string]: any
+}
