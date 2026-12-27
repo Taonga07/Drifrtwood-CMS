@@ -184,7 +184,7 @@ function BlockGutter({ anchor, data }: { anchor: HTMLElement; data: string[] }) 
     { key: 'act:up', label: 'Move up' },
     { key: 'act:down', label: 'Move down' },
     { key: 'act:dup', label: 'Duplicate block' },
-    { type: 'divider' },
+    { type: 'divider', key: 'act:div' },
     { key: 'act:del', label: 'Delete block', danger: true },
   ]
 

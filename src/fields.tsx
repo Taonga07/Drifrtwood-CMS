@@ -1,5 +1,6 @@
 import { createContext } from 'react'
 import { Input, InputNumber, Select, Switch } from 'antd'
+import { DataNodeEditor } from './DataNodeEditor'
 import type { FieldSchema, ShortcodeSchema } from './types'
 
 export const Schemas = createContext<Record<string, ShortcodeSchema>>({})
@@ -50,11 +51,15 @@ export function Field({
     )
   }
   if (field.type === 'list') {
-    const arr = Array.isArray(value)
+    const raw = Array.isArray(value)
       ? value
       : typeof value === 'string' && value
         ? value.split(',').map((s) => s.trim())
         : []
+    if (raw.some((v) => v !== null && typeof v === 'object')) {
+      return <DataNodeEditor value={raw} readOnly={disabled} onChange={(v) => onChange?.(v)} />
+    }
+    const arr = [...new Set(raw.filter((v) => v != null && v !== '').map(String))]
     return (
       <Select
         mode="tags"

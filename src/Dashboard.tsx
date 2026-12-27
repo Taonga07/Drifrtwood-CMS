@@ -37,8 +37,8 @@ export function Dashboard({
   }
 
   const commitNow = () => {
-    if (!staged.length || !msg.trim()) return
-    submit(staged, msg.trim()).then(() => setMsg(''))
+    if (!staged.length || (!repo.local && !msg.trim())) return
+    submit(staged, msg.trim() || 'Local save').then(() => setMsg(''))
   }
 
   return (
@@ -47,12 +47,13 @@ export function Dashboard({
         <div>
           <h1>{repo.schema.siteName || 'Dashboard'}</h1>
           <p className="page-sub">
-            {repo.site} · {repo.at ? `Viewing ${repo.at.slice(0, 7)}` : repo.branch}
+            {repo.local ? repo.site.replace(/^local:/, '') : repo.site} ·{' '}
+            {repo.at ? `Viewing ${repo.at.slice(0, 7)}` : repo.branch}
             {conflicts.length > 0 ? ` · ${conflicts.length} conflict(s)` : ''}
           </p>
         </div>
         <Button onClick={pull} loading={pulling}>
-          Pull from GitHub
+          {repo.local ? 'Reload folder' : 'Pull from GitHub'}
         </Button>
       </div>
 
@@ -88,7 +89,7 @@ export function Dashboard({
               </Button>
               {staged.length > 0 && (
                 <Popconfirm
-                  title={`Revert ${staged.length} staged file(s) to GitHub version?`}
+                  title={`Revert ${staged.length} staged file(s) to ${repo.local ? 'folder' : 'GitHub'} version?`}
                   onConfirm={() => revert(staged)}
                 >
                   <Button size="small" danger>
@@ -97,7 +98,7 @@ export function Dashboard({
                 </Popconfirm>
               )}
               <Popconfirm
-                title="Revert ALL local drafts to GitHub version?"
+                title={`Revert ALL local drafts to ${repo.local ? 'folder' : 'GitHub'} version?`}
                 onConfirm={() => revert(changed)}
               >
                 <Button size="small" type="text" danger>
@@ -115,7 +116,10 @@ export function Dashboard({
           pagination={false}
           locale={{
             emptyText: (
-              <Empty description="Everything is synced with GitHub" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+              <Empty
+                description={repo.local ? 'No unsaved changes' : 'Everything is synced with GitHub'}
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+              />
             ),
           }}
           dataSource={changed.map((path) => ({ path }))}
@@ -152,7 +156,10 @@ export function Dashboard({
                   <Button size="small" type="text" href={`#raw/${encodeURIComponent(r.path)}`}>
                     Raw
                   </Button>
-                  <Popconfirm title="Revert this draft to GitHub version?" onConfirm={() => revert([r.path])}>
+                  <Popconfirm
+                    title={`Revert this draft to ${repo.local ? 'folder' : 'GitHub'} version?`}
+                    onConfirm={() => revert([r.path])}
+                  >
                     <Button size="small" type="text" danger>
                       Revert
                     </Button>
@@ -166,14 +173,20 @@ export function Dashboard({
 
       {changed.length > 0 && (
         <div className="commit-bar">
-          <Input
-            placeholder="Describe your changes"
-            value={msg}
-            onChange={(e) => setMsg(e.target.value)}
-            onPressEnter={commitNow}
-          />
-          <Button type="primary" disabled={!staged.length || !msg.trim()} onClick={commitNow}>
-            Commit {staged.length} staged
+          {!repo.local && (
+            <Input
+              placeholder="Describe your changes"
+              value={msg}
+              onChange={(e) => setMsg(e.target.value)}
+              onPressEnter={commitNow}
+            />
+          )}
+          <Button type="primary" disabled={!staged.length || (!repo.local && !msg.trim())} onClick={commitNow}>
+            {repo.local
+              ? repo.readonly
+                ? `Download ${staged.length} staged`
+                : `Write ${staged.length} staged to folder`
+              : `Commit ${staged.length} staged`}
           </Button>
         </div>
       )}

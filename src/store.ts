@@ -2,13 +2,16 @@ import { isLayout } from './schema'
 // GitHub access, local drafts with base SHA tracking, and CMS config defaults
 import yaml from 'js-yaml'
 import * as toml from 'smol-toml'
+import { isLocalSite, loadLocalRepo, readLocalBlob, writeLocalFiles } from './local'
 import type {
   CmsConfig,
+  DataFileSchema,
   DraftBucket,
   FrontmatterFormat,
   GitHubBranch,
   GitHubCommit,
   RepoState,
+  TemplateSchema,
 } from './types'
 
 export const SCHEMA_PATH = '.driftwood/schemas.json'
@@ -89,6 +92,7 @@ async function queued<T>(task: () => Promise<T>) {
 }
 
 export async function blob(site: string, sha: string): Promise<string> {
+  if (isLocalSite(site)) return readLocalBlob(site, sha)
   const cacheKey = `${site}:${sha}`
   if (blobCache.has(cacheKey)) return blobCache.get(cacheKey)!
   const { content } = await queued(() => api<{ content: string }>(site, '/git/blobs/' + sha))
@@ -128,12 +132,23 @@ export function withDefaults(input: Partial<CmsConfig> = {}): CmsConfig {
       components: input.theme?.components || {},
     },
     collections,
+    dataSchemas: input.dataSchemas || {},
+    templateSchemas: input.templateSchemas || [],
     shortcodeSchemas: input.shortcodeSchemas || {},
     dashboardWidgets,
   }
 }
 
 export async function load(site: string, branch?: string, at?: string): Promise<RepoState> {
+  if (isLocalSite(site)) {
+    return loadLocalRepo(site, (raw) => {
+      try {
+        return withDefaults(raw ? JSON.parse(raw) : {})
+      } catch {
+        return withDefaults({})
+      }
+    })
+  }
   const branches = await api<GitHubBranch[]>(site, '/branches?per_page=100')
   if (!branch || !branches.some((b) => b.name === branch)) {
     const info = await api<{ default_branch: string }>(site, '')
@@ -177,6 +192,10 @@ export async function commit(
   paths: string[],
   message: string,
 ): Promise<string> {
+  if (isLocalSite(repo.site)) {
+    await writeLocalFiles(repo.site, drafts, paths)
+    return 'local'
+  }
   const { object } = await api<{ object: { sha: string } }>(
     repo.site,
     '/git/ref/heads/' + encodeURIComponent(repo.branch),
@@ -276,6 +295,76 @@ export function stringifyDataFile(value: any, format: FrontmatterFormat): string
         .trim() + '\n'
     )
   return yaml.dump(value ?? {}, { lineWidth: -1 }).trim() + '\n'
+}
+
+export const HUGO_CONFIG_CANDIDATES = [
+  'hugo.toml',
+  'hugo.yaml',
+  'hugo.yml',
+  'hugo.json',
+  'config.toml',
+  'config.yaml',
+  'config.yml',
+  'config.json',
+  'config/_default/hugo.toml',
+  'config/_default/hugo.yaml',
+  'config/_default/hugo.yml',
+  'config/_default/hugo.json',
+  'config/_default/config.toml',
+  'config/_default/config.yaml',
+  'config/_default/config.yml',
+  'config/_default/config.json',
+]
+
+export function findHugoConfigs(paths: string[]): string[] {
+  const set = new Set(paths)
+  return HUGO_CONFIG_CANDIDATES.filter((p) => set.has(p))
+}
+
+function matchesPattern(path: string, rawPattern: string): boolean {
+  const pattern = rawPattern.trim()
+  if (!pattern) return false
+  if (pattern.startsWith('/') && pattern.lastIndexOf('/') > 0) {
+    const last = pattern.lastIndexOf('/')
+    try {
+      return new RegExp(pattern.slice(1, last), pattern.slice(last + 1)).test(path)
+    } catch {
+      return false
+    }
+  }
+  if (path === pattern) return true
+  if (pattern.includes('*')) {
+    const re = new RegExp('^' + pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$')
+    return re.test(path)
+  }
+  if (/[\^$()[\]|+?]/.test(pattern)) {
+    try {
+      return new RegExp(pattern).test(path)
+    } catch {
+      return false
+    }
+  }
+  return path.startsWith(pattern.replace(/\/+$/, '') + '/') || path.endsWith('/' + pattern)
+}
+
+export function matchDataSchema(
+  path: string,
+  schema: CmsConfig,
+): { key: string; schema: DataFileSchema } | null {
+  const entries = Object.entries(schema.dataSchemas || {})
+  if (!entries.length) return null
+  const prefix = (schema.dataPath || 'data').replace(/\/+$/, '') + '/'
+  const rel = path.startsWith(prefix) ? path.slice(prefix.length) : path
+  const stem = rel.replace(/\.(ya?ml|toml|json)$/i, '')
+  const exact = entries.find(([k]) => k === path || k === rel || k === stem)
+  if (exact) return { key: exact[0], schema: exact[1] }
+  const matched = entries.find(([k]) => matchesPattern(path, k) || matchesPattern(rel, k))
+  return matched ? { key: matched[0], schema: matched[1] } : null
+}
+
+export function matchTemplateSchema(path: string, schema: CmsConfig): TemplateSchema | null {
+  const templates = schema.templateSchemas || []
+  return templates.find((t) => t.match && matchesPattern(path, t.match)) || null
 }
 
 export function diffLines(before: string, after: string): { type: 'same' | 'add' | 'del'; text: string }[] {

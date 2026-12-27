@@ -25,6 +25,20 @@ export interface CollectionSchema {
   fields?: FieldSchema[]
 }
 
+export interface DataFileSchema {
+  label?: string
+  description?: string
+  fields?: FieldSchema[]
+}
+
+export interface TemplateSchema {
+  id: string
+  label: string
+  match: string
+  description?: string
+  fields?: FieldSchema[]
+}
+
 export interface ShortcodeSchema {
   selfClosing?: boolean
   display?: 'list' | 'tabs' | 'collapse' | 'steps' | 'menu' | 'segmented'
@@ -55,6 +69,8 @@ export interface CmsConfig {
   autosave: boolean
   theme?: CmsThemeConfig
   collections: CollectionSchema[]
+  dataSchemas?: Record<string, DataFileSchema>
+  templateSchemas?: TemplateSchema[]
   shortcodeSchemas: Record<string, ShortcodeSchema>
   dashboardWidgets: DashboardWidget[]
 }
@@ -84,6 +100,8 @@ export interface RepoState {
   layouts: Record<string, string>
   files: Record<string, string>
   sizes: Record<string, number>
+  local?: boolean
+  readonly?: boolean
   schema: CmsConfig
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
-import { App as AntApp, Button, ConfigProvider, Dropdown, Form, Input, Layout, Menu, Spin, theme } from 'antd'
+import { App as AntApp, Button, ConfigProvider, Dropdown, Empty, Form, Input, Layout, Menu, Popconfirm, Spin, theme } from 'antd'
 import { Schemas } from './fields'
 import {
   SCHEMA_PATH,
@@ -17,6 +17,7 @@ import {
   withDefaults,
 } from './store'
 import { withDraft, withoutDrafts } from './drafts'
+import { isLocalSite, pickLocalFolder } from './local'
 import type { CmsConfig, DraftBucket, RepoState, SiteConfig } from './types'
 import type { CollectionSchema } from './types'
 import QuickOpen from './QuickOpen'
@@ -24,6 +25,7 @@ import { applyLayouts, layoutChanges } from './schema'
 import './style.css'
 
 const SchemaEditor = lazy(() => import('./SchemaEditor'))
+const ConfigEditor = lazy(() => import('./SchemaEditor').then((m) => ({ default: m.ConfigEditor })))
 import { Dashboard } from './Dashboard'
 import { FileFinder } from './FileFinder'
 import { Page } from './Page'
@@ -142,7 +144,7 @@ function Workspace({
 
   const latest = useRef(0)
   const fetchRepo = async (t = target, showToast = false) => {
-    if (!token || !t.site) return
+    if (!t.site || (!isLocalSite(t.site) && !token)) return
     const request = ++latest.current
     setPulling(true)
     try {
@@ -156,11 +158,23 @@ function Workspace({
           (p) => b.baseShas[p] !== undefined && (r.files[p] ?? null) !== b.baseShas[p],
         )
         if (conflicts.length)
-          message.warning(`Pulled latest. ${conflicts.length} draft(s) have remote conflicts.`)
-        else message.success(`Synced ${r.branch} (${r.commits[0]?.sha.slice(0, 7) || 'latest'})`)
+          message.warning(
+            `${r.local ? 'Reloaded folder' : 'Pulled latest'}. ${conflicts.length} draft(s) changed on disk/remote.`,
+          )
+        else
+          message.success(
+            r.local
+              ? `Reloaded ${r.site.replace(/^local:/, '')}`
+              : `Synced ${r.branch} (${r.commits[0]?.sha.slice(0, 7) || 'latest'})`,
+          )
       }
     } catch (e: any) {
-      fail(e)
+      if (isLocalSite(t.site)) {
+        setRepo(undefined)
+        if (showToast) fail(e)
+      } else {
+        fail(e)
+      }
     }
     setPulling(false)
   }
@@ -197,6 +211,26 @@ function Workspace({
     go('dash')
   }
 
+  const openLocalFolder = async () => {
+    try {
+      const picked = await pickLocalFolder()
+      if (!picked) return
+      const next = [...sites.filter((s) => s.repo !== picked.site), { repo: picked.site }]
+      set('sites', next)
+      setSites(next)
+      set('site', picked.site)
+      setTarget({ site: picked.site })
+      go('dash')
+      message.success(
+        picked.readonly
+          ? `Opened ${picked.name} (edits download when saved)`
+          : `Opened ${picked.name} (direct disk write enabled)`,
+      )
+    } catch (e: any) {
+      fail(e)
+    }
+  }
+
   const submit = async (paths: string[], text: string) => {
     if (!repo || !key) return
     await commit(repo, bucket.drafts, paths, text)
@@ -204,7 +238,13 @@ function Workspace({
     const drafts = Object.fromEntries(Object.entries(cur.drafts).filter(([p]) => !paths.includes(p)))
     const staged = cur.staged.filter((p) => !paths.includes(p))
     updateBucket({ drafts, baseShas: cur.baseShas, staged })
-    message.success(`Committed ${paths.length} file(s)`)
+    message.success(
+      repo.local
+        ? repo.readonly
+          ? `Downloaded ${paths.length} file(s)`
+          : `Saved ${paths.length} file(s) to folder`
+        : `Committed ${paths.length} file(s)`,
+    )
     await fetchRepo(target, false)
   }
 
@@ -233,13 +273,97 @@ function Workspace({
     go('edit/' + encodeURIComponent(path))
   }
 
+  const removeSite = (siteRepo: string) => {
+    const next = sites.filter((s) => s.repo !== siteRepo)
+    set('sites', next)
+    setSites(next)
+    if (target.site === siteRepo) {
+      const fallback = next[0]?.repo
+      set('site', fallback || '')
+      setTarget({ site: fallback })
+    }
+    message.success('Removed site')
+  }
+
+  const usingLocal = isLocalSite(target.site)
   let page: React.ReactNode
-  if (!token) {
+  if (view === 'sites') {
+    page = (
+      <div className="container">
+        <div className="page-head">
+          <div>
+            <h1>Websites</h1>
+            <p className="page-sub">
+              {sites.length} connected {sites.length === 1 ? 'site' : 'sites'}
+            </p>
+          </div>
+          <div className="toolbar-row">
+            <Button onClick={openLocalFolder}>Open local folder</Button>
+            <Button type="primary" onClick={() => go('add')}>
+              Add GitHub site
+            </Button>
+          </div>
+        </div>
+        {sites.length === 0 ? (
+          <div className="panel" style={{ padding: 48 }}>
+            <Empty description="No websites connected yet" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          </div>
+        ) : (
+          <div className="stat-grid">
+            {sites.map((s) => {
+              const local = isLocalSite(s.repo)
+              const name = local ? s.repo.replace(/^local:/, '') : s.repo.split('/')[1] || s.repo
+              const active = s.repo === target.site
+              return (
+                <div
+                  key={s.repo}
+                  className="stat-card"
+                  style={active ? { borderColor: 'var(--accent)' } : undefined}
+                  onClick={() => open(s.repo)}
+                >
+                  <div className="schema-card-head" style={{ marginBottom: 6 }}>
+                    <span className="stat-label">{local ? 'Local folder' : 'GitHub'}</span>
+                    <Popconfirm
+                      title={`Remove ${name} from list?`}
+                      onConfirm={(e) => {
+                        e?.stopPropagation()
+                        removeSite(s.repo)
+                      }}
+                      onCancel={(e) => e?.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="remove-link"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        Remove
+                      </button>
+                    </Popconfirm>
+                  </div>
+                  <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.02em' }}>{name}</div>
+                  <div className="finder-meta mono" style={{ marginTop: 4, wordBreak: 'break-all' }}>
+                    {local ? s.repo.replace(/^local:/, '') : s.repo}
+                  </div>
+                  {s.url && (
+                    <div style={{ marginTop: 8, fontSize: 12.5 }}>
+                      <a href={s.url} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}>
+                        Open live site
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
+  } else if (!token && !usingLocal) {
     page = (
       <div className="auth-wrap">
         <div className="auth-card">
           <h1>Sign in to Driftwood</h1>
-          <p>Enter a GitHub personal access token with Contents read and write access.</p>
+          <p>Enter a GitHub personal access token, or open a Hugo project directly from your computer.</p>
           <Form
             layout="vertical"
             onFinish={(v) => {
@@ -251,9 +375,13 @@ function Workspace({
               <Input.Password placeholder="ghp_..." />
             </Form.Item>
             <Button type="primary" htmlType="submit" block>
-              Sign in
+              Sign in with GitHub
             </Button>
           </Form>
+          <div style={{ textAlign: 'center', margin: '12px 0', color: 'var(--muted)', fontSize: 12 }}>or</div>
+          <Button block onClick={openLocalFolder}>
+            Open local folder
+          </Button>
         </div>
       </div>
     )
@@ -261,8 +389,8 @@ function Workspace({
     page = (
       <div className="auth-wrap">
         <div className="auth-card">
-          <h1>{view === 'settings' ? 'Site settings' : 'Connect a repository'}</h1>
-          <p>Link a Hugo repository on GitHub to edit pages and commit drafts.</p>
+          <h1>{view === 'settings' ? 'Site settings' : 'Connect a site'}</h1>
+          <p>Link a Hugo repository on GitHub or open a local folder to edit pages and data files.</p>
           <Form
             key={view}
             layout="vertical"
@@ -287,12 +415,32 @@ function Workspace({
             <Button type="primary" htmlType="submit" block>
               Save site
             </Button>
+            <Button block style={{ marginTop: 8 }} onClick={openLocalFolder}>
+              Open local folder
+            </Button>
             {current && (
               <Button type="text" block style={{ marginTop: 8 }} onClick={() => go('dash')}>
                 Cancel
               </Button>
             )}
           </Form>
+        </div>
+      </div>
+    )
+  } else if (!repo && usingLocal && !pulling) {
+    page = (
+      <div className="auth-wrap">
+        <div className="auth-card">
+          <h1>Reopen local folder</h1>
+          <p>
+            Select <strong>{target.site?.replace(/^local:/, '')}</strong> again to continue editing its files.
+          </p>
+          <Button type="primary" block onClick={openLocalFolder}>
+            Open local folder
+          </Button>
+          <Button type="text" block style={{ marginTop: 8 }} onClick={() => go('add')}>
+            Connect GitHub repository
+          </Button>
         </div>
       </div>
     )
@@ -313,12 +461,35 @@ function Workspace({
             schema={repo.schema}
             files={repo.files}
             read={(sha) => blob(repo.site, sha)}
-            onSave={async (schema) => {
+            onSave={async (patch) => {
+              const merged = { ...(base?.schema || repo.schema), ...patch }
               const read = async (p: string) => bucket.drafts[p] ?? (await blob(repo.site, repo.files[p]))
-              const changes = await layoutChanges(schema, repo.files, read)
+              const changes = await layoutChanges(merged, repo.files, read)
               Object.entries(changes).forEach(([path, text]) => save(path, text))
-              message.success('Saved to drafts. Commit from the dashboard when ready.')
+              message.success('Saved schemas to drafts. Commit from the dashboard when ready.')
             }}
+          />
+        )}
+      </div>
+    )
+  } else if (view === 'config') {
+    page = (
+      <div className="container">
+        {repo.at ? (
+          <div className="loading-state">Switch back to a branch to edit config.</div>
+        ) : (
+          <ConfigEditor
+            key={key}
+            schema={repo.schema}
+            files={repo.files}
+            drafts={bucket.drafts}
+            read={(sha) => blob(repo.site, sha)}
+            onSaveConfig={(patch) => {
+              const merged = { ...(base?.schema || repo.schema), ...patch }
+              save(SCHEMA_PATH, JSON.stringify(merged, null, 2) + '\n')
+              message.success('Saved CMS config to drafts. Commit from the dashboard when ready.')
+            }}
+            onSaveFile={save}
           />
         )}
       </div>
@@ -387,7 +558,14 @@ function Workspace({
     </Dropdown>
   )
 
-  const activeMenuKey = view === 'schemas' ? '_schemas' : view === 'pages' ? '_pages' : arg || view || 'dash'
+  const activeMenuKey =
+    view === 'schemas'
+      ? '_schemas'
+      : view === 'config'
+        ? '_config'
+        : view === 'pages'
+          ? '_pages'
+          : arg || view || 'dash'
   const selectedMenuKeys = useMemo(() => [activeMenuKey], [activeMenuKey])
   const menuItems = useMemo(
     () =>
@@ -396,8 +574,9 @@ function Workspace({
             { key: 'dash', label: 'Dashboard' },
             ...sidebar(repo.schema.collections),
             { key: '_pages', label: 'All files' },
-            { type: 'divider' as const },
-            { key: '_schemas', label: 'Schemas & Config' },
+            { type: 'divider' as const, key: '_div_1' },
+            { key: '_schemas', label: 'Schemas' },
+            { key: '_config', label: 'Config' },
           ]
         : [],
     [repo?.schema.collections],
@@ -420,7 +599,7 @@ function Workspace({
   return (
     <Layout className="app-shell">
       <Layout.Header className="app-header">
-        <a className="brand" href="#dash">
+        <a className="brand" href="#sites" title="Websites">
           <Logo />
           Driftwood
         </a>
@@ -429,12 +608,17 @@ function Workspace({
             <span className="header-sep">/</span>
             {dropdown(
               <>
-                {current.repo.split('/')[1]} <Chevron />
+                {isLocalSite(current.repo) ? current.repo.replace(/^local:/, '') : current.repo.split('/')[1]}{' '}
+                <Chevron />
               </>,
               [
-                ...sites.map((s) => ({ key: s.repo, label: s.repo })),
-                { type: 'divider' },
-                { key: 'add', label: 'Add site' },
+                ...sites.map((s) => ({
+                  key: s.repo,
+                  label: isLocalSite(s.repo) ? `${s.repo.replace(/^local:/, '')} (local)` : s.repo,
+                })),
+                { type: 'divider', key: '_div_sites' },
+                { key: 'local', label: 'Open local folder' },
+                { key: 'add', label: 'Add GitHub site' },
                 ...(current.url
                   ? [
                       {
@@ -448,11 +632,16 @@ function Workspace({
                     ]
                   : []),
               ],
-              ({ key }) => (key === 'add' ? go('add') : key !== 'live' && open(key)),
+              ({ key }) =>
+                key === 'local'
+                  ? openLocalFolder()
+                  : key === 'add'
+                    ? go('add')
+                    : key !== 'live' && open(key),
             )}
           </>
         )}
-        {repo && (
+        {repo && !repo.local && (
           <>
             <span className="header-sep">/</span>
             {dropdown(
@@ -461,7 +650,7 @@ function Workspace({
               </>,
               [
                 ...repo.branches.map((b) => ({ key: 'b:' + b.name, label: b.name })),
-                { type: 'divider' },
+                { type: 'divider', key: '_div_branch' },
                 ...repo.commits.map((c) => ({
                   key: 'c:' + c.sha,
                   label: `${c.sha.slice(0, 7)} ${c.commit.message.split('\n')[0].slice(0, 40)}`,
@@ -476,6 +665,14 @@ function Workspace({
             )}
           </>
         )}
+        {repo && repo.local && (
+          <>
+            <span className="header-sep">/</span>
+            <span className="mono muted" style={{ fontSize: 12 }}>
+              {repo.readonly ? 'local snapshot' : 'local'}
+            </span>
+          </>
+        )}
         <div className="header-right">
           <QuickOpen paths={all} />
           {repo && (
@@ -486,7 +683,7 @@ function Workspace({
               loading={pulling}
               onClick={() => fetchRepo(target, true)}
             >
-              Pull
+              {repo.local ? 'Reload' : 'Pull'}
             </Button>
           )}
           {dropdown(
@@ -494,8 +691,9 @@ function Workspace({
             [
               { key: 'dark', label: dark ? 'Light mode' : 'Dark mode' },
               { key: 'settings', label: 'Site settings' },
-              { key: 'schemas', label: 'Schemas & Theme' },
-              { type: 'divider' },
+              { key: 'schemas', label: 'Schemas' },
+              { key: 'config', label: 'Config' },
+              { type: 'divider', key: '_div_user' },
               { key: 'out', label: 'Sign out' },
             ],
             ({ key }) =>
@@ -505,20 +703,22 @@ function Workspace({
                   ? go('settings')
                   : key === 'schemas'
                     ? go('schemas')
-                    : (localStorage.removeItem('dw.token'), setToken('')),
+                    : key === 'config'
+                      ? go('config')
+                      : (localStorage.removeItem('dw.token'), setToken('')),
             'avatar-btn',
           )}
         </div>
       </Layout.Header>
       <Layout className="app-body">
-        {repo && (
+        {repo && view !== 'sites' && (
           <Layout.Sider className="app-sider" width={224} breakpoint="md" collapsedWidth={0}>
             <Menu
               mode="inline"
               selectedKeys={selectedMenuKeys}
               onClick={({ key }) =>
                 go(
-                  key === 'dash' || key === '_schemas' || key === '_pages'
+                  key === 'dash' || key === '_schemas' || key === '_config' || key === '_pages'
                     ? key.replace('_', '')
                     : 'col/' + key,
                 )

@@ -1,6 +1,22 @@
-import { useState } from 'react'
-import { App, Button, Collapse, Form, Input, InputNumber, Select, Switch, Tabs } from 'antd'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  App,
+  AutoComplete,
+  Button,
+  Collapse,
+  Empty,
+  Form,
+  Input,
+  InputNumber,
+  Segmented,
+  Select,
+  Spin,
+  Switch,
+  Tabs,
+} from 'antd'
+import { DataNodeEditor } from './DataNodeEditor'
 import { infer } from './infer'
+import { detectDataFormat, findHugoConfigs, parseDataFile, stringifyDataFile } from './store'
 import { ANTD_COMPONENTS, type CmsConfig, type CmsThemeConfig, type FieldSchema } from './types'
 
 const TYPES = ['string', 'text', 'number', 'boolean', 'date', 'list', 'select', 'color'].map((value) => ({
@@ -8,24 +24,57 @@ const TYPES = ['string', 'text', 'number', 'boolean', 'date', 'list', 'select', 
   label: value,
 }))
 
+const normalizeOptions = (opts: unknown): string[] | undefined =>
+  Array.isArray(opts)
+    ? [...new Set(opts.filter((v) => v != null && typeof v !== 'object' && v !== '').map(String))]
+    : undefined
+
+const normalizeFields = (fields?: FieldSchema[]) =>
+  (fields || []).map((f) => ({
+    ...f,
+    type: f.type || 'string',
+    ...(f.options !== undefined ? { options: normalizeOptions(f.options) } : {}),
+  }))
+
 const toForm = (s: CmsConfig) => ({
-  ...s,
   collections: (s.collections || []).map((c) => ({
     ...c,
     visible: c.visible !== false,
-    fields: (c.fields || []).map((f) => ({ ...f, type: f.type || 'string' })),
+    fields: normalizeFields(c.fields),
+  })),
+  dataFiles: Object.entries(s.dataSchemas || {}).map(([path, v]) => ({
+    ...v,
+    path,
+    fields: normalizeFields(v.fields),
+  })),
+  templateSchemas: (s.templateSchemas || []).map((t) => ({
+    ...t,
+    fields: normalizeFields(t.fields),
   })),
   shortcodes: Object.entries(s.shortcodeSchemas || {}).map(([name, v]) => ({
     ...v,
     name,
-    params: (v.params || []).map((f) => ({ ...f, type: f.type || 'string' })),
+    params: normalizeFields(v.params),
   })),
+  dashboardWidgets: s.dashboardWidgets || [],
 })
-const fromForm = ({ shortcodes = [], ...s }: any): CmsConfig => ({
-  ...s,
-  shortcodeSchemas: Object.fromEntries(
-    shortcodes.filter((c: any) => c?.name).map(({ name, ...v }: any) => [name, v]),
+
+const fromForm = ({
+  shortcodes = [],
+  dataFiles = [],
+  templateSchemas = [],
+  collections = [],
+  dashboardWidgets = [],
+}: any) => ({
+  collections,
+  dataSchemas: Object.fromEntries(
+    dataFiles.filter((d: any) => d?.path?.trim()).map(({ path, ...v }: any) => [path.trim(), v]),
   ),
+  templateSchemas: templateSchemas.filter((t: any) => t?.match?.trim() || t?.id?.trim()),
+  shortcodeSchemas: Object.fromEntries(
+    shortcodes.filter((c: any) => c?.name?.trim()).map(({ name, ...v }: any) => [name.trim(), v]),
+  ),
+  dashboardWidgets,
 })
 
 function FieldRows({ name, label }: { name: (string | number)[]; label: string }) {
@@ -47,7 +96,11 @@ function FieldRows({ name, label }: { name: (string | number)[]; label: string }
                   <Form.Item name={[row.name, 'type']} label="Type">
                     <Select options={TYPES} />
                   </Form.Item>
-                  <Form.Item name={[row.name, 'options']} label="Options (select)">
+                  <Form.Item
+                    name={[row.name, 'options']}
+                    label="Options (select)"
+                    getValueProps={(v) => ({ value: normalizeOptions(v) ?? [] })}
+                  >
                     <Select mode="tags" placeholder="Add values" />
                   </Form.Item>
                   <div className="block-actions" style={{ paddingBottom: 4 }}>
@@ -282,6 +335,289 @@ function AntdThemeTab({
   )
 }
 
+function HugoConfigTab({
+  files,
+  drafts,
+  read,
+  onSaveFile,
+}: {
+  files: Record<string, string>
+  drafts: Record<string, string>
+  read: (sha: string) => Promise<string>
+  onSaveFile: (path: string, text: string) => void
+}) {
+  const { message } = App.useApp()
+  const detected = useMemo(
+    () => findHugoConfigs(Object.keys({ ...files, ...drafts })),
+    [files, drafts],
+  )
+  const [selected, setSelected] = useState<string>(() => detected[0] || '')
+  const activePath = selected && detected.includes(selected) ? selected : detected[0] || ''
+  const [text, setText] = useState<string | undefined>()
+  const [mode, setMode] = useState<'gui' | 'raw'>('gui')
+  const [dirty, setDirty] = useState(false)
+
+  useEffect(() => {
+    if (!activePath) {
+      setText(undefined)
+      setDirty(false)
+      return
+    }
+    let cancelled = false
+    if (drafts[activePath] !== undefined) {
+      setText(drafts[activePath])
+      setDirty(false)
+      return
+    }
+    const sha = files[activePath]
+    if (!sha) {
+      setText('')
+      setDirty(false)
+      return
+    }
+    setText(undefined)
+    read(sha).then((content) => {
+      if (!cancelled) {
+        setText(content)
+        setDirty(false)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [activePath, files[activePath], drafts[activePath]])
+
+  const createHugoToml = () => {
+    const starter = `baseURL = "https://example.org/"\nlanguageCode = "en-us"\ntitle = "My Hugo Site"\n`
+    onSaveFile('hugo.toml', starter)
+    setSelected('hugo.toml')
+    setText(starter)
+    setDirty(false)
+    message.success('Created hugo.toml in drafts')
+  }
+
+  if (!activePath) {
+    return (
+      <div className="schema-card" style={{ padding: 36 }}>
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="No hugo.toml or config file found in this site"
+        >
+          <Button type="primary" onClick={createHugoToml}>
+            Create hugo.toml
+          </Button>
+        </Empty>
+      </div>
+    )
+  }
+
+  const format = detectDataFormat(activePath) || 'toml'
+  const parsed = text !== undefined ? parseDataFile(text, format) : { value: null, error: null }
+
+  const saveHugo = () => {
+    if (text === undefined) return
+    onSaveFile(activePath, text)
+    setDirty(false)
+    message.success(`Saved ${activePath} to drafts`)
+  }
+
+  return (
+    <div className="data-sheet">
+      <div className="schema-card-head" style={{ marginBottom: 14 }}>
+        <div className="toolbar-row">
+          {detected.length > 1 ? (
+            <Select
+              size="small"
+              value={activePath}
+              onChange={setSelected}
+              style={{ minWidth: 200 }}
+              options={detected.map((p) => ({ value: p, label: p }))}
+            />
+          ) : (
+            <span className="mono" style={{ fontWeight: 600 }}>
+              {activePath}
+            </span>
+          )}
+          <span className="muted mono" style={{ fontSize: 12 }}>
+            {format.toUpperCase()}
+          </span>
+        </div>
+        <div className="toolbar-row">
+          <Segmented
+            size="small"
+            value={mode}
+            onChange={(v) => setMode(v as 'gui' | 'raw')}
+            options={[
+              { value: 'gui', label: 'GUI' },
+              { value: 'raw', label: 'Raw' },
+            ]}
+          />
+          <Button type="primary" size="small" disabled={!dirty || text === undefined} onClick={saveHugo}>
+            Save {activePath}
+          </Button>
+        </div>
+      </div>
+
+      {text === undefined ? (
+        <div className="loading-state">
+          <Spin />
+        </div>
+      ) : mode === 'raw' ? (
+        <>
+          {parsed.error && (
+            <div className="sc-err" style={{ marginBottom: 8 }}>
+              {parsed.error}
+            </div>
+          )}
+          <Input.TextArea
+            className="raw-code"
+            autoSize={{ minRows: 18 }}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value)
+              setDirty(true)
+            }}
+          />
+        </>
+      ) : parsed.error ? (
+        <div className="sc-err">
+          Cannot parse {format.toUpperCase()}: {parsed.error}{' '}
+          <Button size="small" style={{ marginLeft: 8 }} onClick={() => setMode('raw')}>
+            Fix syntax in Raw
+          </Button>
+        </div>
+      ) : (
+        <DataNodeEditor
+          value={parsed.value}
+          onChange={(nextVal) => {
+            setText(stringifyDataFile(nextVal, format))
+            setDirty(true)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+export function ConfigEditor({
+  schema,
+  files,
+  drafts,
+  read,
+  onSaveConfig,
+  onSaveFile,
+}: {
+  schema: CmsConfig
+  files: Record<string, string>
+  drafts: Record<string, string>
+  read: (sha: string) => Promise<string>
+  onSaveConfig: (
+    patch: Pick<
+      CmsConfig,
+      'siteName' | 'contentPath' | 'dataPath' | 'layoutsPath' | 'defaultFormat' | 'defaultEditorMode' | 'autosave' | 'theme'
+    >,
+  ) => void
+  onSaveFile: (path: string, text: string) => void
+}) {
+  const [form] = Form.useForm()
+  const [themeCfg, setThemeCfg] = useState<CmsThemeConfig>(() => schema.theme || {})
+
+  const saveCmsConfig = () => {
+    const values = form.getFieldsValue(true)
+    onSaveConfig({
+      siteName: values.siteName || '',
+      contentPath: (values.contentPath || 'content').replace(/\/+$/, '') || 'content',
+      dataPath: (values.dataPath || 'data').replace(/\/+$/, '') || 'data',
+      layoutsPath: (values.layoutsPath || 'layouts').replace(/\/+$/, '') || 'layouts',
+      defaultFormat: values.defaultFormat || 'yaml',
+      defaultEditorMode: values.defaultEditorMode || 'gui',
+      autosave: values.autosave !== false,
+      theme: themeCfg,
+    })
+  }
+
+  const cmsConfig = (
+    <Form
+      form={form}
+      layout="vertical"
+      initialValues={{
+        siteName: schema.siteName || '',
+        contentPath: schema.contentPath,
+        dataPath: schema.dataPath,
+        layoutsPath: schema.layoutsPath,
+        defaultFormat: schema.defaultFormat,
+        defaultEditorMode: schema.defaultEditorMode,
+        autosave: schema.autosave !== false,
+      }}
+    >
+      <div className="schema-card">
+        <div className="schema-card-head">
+          <span>CMS settings</span>
+        </div>
+        <div className="row-grid">
+          <Form.Item name="siteName" label="Display name">
+            <Input placeholder="My Hugo Site" />
+          </Form.Item>
+          <Form.Item name="contentPath" label="Content folder">
+            <Input className="mono" placeholder="content" />
+          </Form.Item>
+          <Form.Item name="dataPath" label="Data folder">
+            <Input className="mono" placeholder="data" />
+          </Form.Item>
+          <Form.Item name="layoutsPath" label="Layouts folder">
+            <Input className="mono" placeholder="layouts" />
+          </Form.Item>
+          <Form.Item name="defaultFormat" label="Default frontmatter">
+            <Select options={['yaml', 'toml', 'json'].map((v) => ({ value: v, label: v.toUpperCase() }))} />
+          </Form.Item>
+          <Form.Item name="defaultEditorMode" label="Default editor mode">
+            <Select
+              options={[
+                { value: 'gui', label: 'GUI editor' },
+                { value: 'raw', label: 'Raw file' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="autosave" label="Autosave drafts" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+        </div>
+      </div>
+    </Form>
+  )
+
+  return (
+    <div>
+      <div className="page-head">
+        <div>
+          <h1>Config</h1>
+          <p className="page-sub">Hugo site config, CMS behavior, and Ant Design theme overrides</p>
+        </div>
+        <div className="toolbar-row">
+          <Button type="primary" onClick={saveCmsConfig}>
+            Save CMS config
+          </Button>
+        </div>
+      </div>
+      <Tabs
+        items={[
+          {
+            key: 'hugo',
+            label: 'Hugo Config',
+            children: <HugoConfigTab files={files} drafts={drafts} read={read} onSaveFile={onSaveFile} />,
+          },
+          { key: 'cms', label: 'CMS Settings', children: cmsConfig },
+          {
+            key: 'theme',
+            label: 'AntD Theme',
+            children: <AntdThemeTab themeCfg={themeCfg} onChange={setThemeCfg} />,
+          },
+        ]}
+      />
+    </div>
+  )
+}
+
 export default function SchemaEditor({
   schema,
   files,
@@ -291,24 +627,36 @@ export default function SchemaEditor({
   schema: CmsConfig
   files: Record<string, string>
   read: (sha: string) => Promise<string>
-  onSave: (schema: CmsConfig) => void
+  onSave: (
+    patch: Pick<
+      CmsConfig,
+      'collections' | 'dataSchemas' | 'templateSchemas' | 'shortcodeSchemas' | 'dashboardWidgets'
+    >,
+  ) => void
 }) {
   const { message } = App.useApp()
   const [form] = Form.useForm()
   const [busy, setBusy] = useState(false)
   const [rawMode, setRawMode] = useState(false)
   const [rawJson, setRawJson] = useState('')
-  const [themeCfg, setThemeCfg] = useState<CmsThemeConfig>(() => schema.theme || {})
 
-  const current = (): CmsConfig => ({ ...fromForm(form.getFieldsValue(true)), theme: themeCfg })
+  const dataFileSuggestions = useMemo(
+    () =>
+      Object.keys(files)
+        .filter((p) => p.startsWith(schema.dataPath + '/') && /\.(ya?ml|toml|json)$/.test(p))
+        .map((p) => p.slice(schema.dataPath.length + 1)),
+    [files, schema.dataPath],
+  )
+
+  const current = () => fromForm(form.getFieldsValue(true))
 
   const detect = async () => {
     setBusy(true)
     try {
-      const next = await infer(files, current(), read)
+      const next = await infer(files, { ...schema, ...current() }, read)
       form.setFieldsValue(toForm(next))
       message.success(
-        `Inferred ${next.collections.length} collections and ${Object.keys(next.shortcodeSchemas).length} shortcodes.`,
+        `Inferred ${next.collections.length} collections, ${Object.keys(next.dataSchemas || {}).length} data files, ${(next.templateSchemas || []).length} templates, and ${Object.keys(next.shortcodeSchemas).length} shortcodes.`,
       )
     } catch (e: any) {
       message.error(e.message)
@@ -323,8 +671,7 @@ export default function SchemaEditor({
     } else {
       try {
         const parsed = JSON.parse(rawJson)
-        form.setFieldsValue(toForm(parsed))
-        setThemeCfg(parsed.theme || {})
+        form.setFieldsValue(toForm({ ...schema, ...parsed }))
         setRawMode(false)
       } catch (e: any) {
         message.error('Invalid JSON: ' + e.message)
@@ -335,7 +682,13 @@ export default function SchemaEditor({
   const saveNow = () => {
     try {
       const payload = rawMode ? JSON.parse(rawJson) : current()
-      onSave(payload)
+      onSave({
+        collections: payload.collections || [],
+        dataSchemas: payload.dataSchemas || {},
+        templateSchemas: payload.templateSchemas || [],
+        shortcodeSchemas: payload.shortcodeSchemas || {},
+        dashboardWidgets: payload.dashboardWidgets || [],
+      })
     } catch (e: any) {
       message.error('Invalid JSON: ' + e.message)
     }
@@ -386,13 +739,7 @@ export default function SchemaEditor({
                   <>
                     <div className="row-grid">
                       <Form.Item name={[row.name, 'id']} label="ID">
-                        <Select
-                          allowClear
-                          options={(form.getFieldValue('collections') || []).map((c) => ({
-                            value: c?.id,
-                            label: c?.label,
-                          }))}
-                        />
+                        <Input className="mono" placeholder="posts" />
                       </Form.Item>
                       <Form.Item name={[row.name, 'label']} label="Label">
                         <Input placeholder="Posts" />
@@ -415,6 +762,134 @@ export default function SchemaEditor({
           />
           <div>
             <Button onClick={() => add({ visible: true, fields: [] })}>+ Add collection</Button>
+          </div>
+        </div>
+      )}
+    </Form.List>
+  )
+
+  const dataFiles = (
+    <Form.List name="dataFiles">
+      {(rows, { add, remove }) => (
+        <div style={{ display: 'grid', gap: 10 }}>
+          <p className="page-sub" style={{ margin: 0 }}>
+            Define form fields for structured files under <code>{schema.dataPath}/</code> (e.g.{' '}
+            <code>nav.yaml</code>, <code>settings.toml</code>, or a pattern like <code>team/*.yaml</code>).
+          </p>
+          <Collapse
+            defaultActiveKey={rows.slice(0, 1).map((r) => String(r.key))}
+            items={rows.map((row, idx) => {
+              const df = form.getFieldValue(['dataFiles', row.name]) || {}
+              return {
+                key: String(row.key),
+                label: (
+                  <div className="collapse-title">
+                    <strong>{df.label || df.path || `Data schema ${idx + 1}`}</strong>
+                    {df.path && <span className="muted mono">{df.path}</span>}
+                  </div>
+                ),
+                extra: (
+                  <button
+                    type="button"
+                    className="remove-link"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      remove(row.name)
+                    }}
+                  >
+                    Remove
+                  </button>
+                ),
+                children: (
+                  <>
+                    <div className="row-grid">
+                      <Form.Item name={[row.name, 'path']} label="Data file path or name">
+                        <AutoComplete
+                          className="mono"
+                          placeholder="e.g. site.yaml"
+                          options={dataFileSuggestions.map((p) => ({ value: p }))}
+                          filterOption={(input, option) =>
+                            (option?.value || '').toLowerCase().includes(input.toLowerCase())
+                          }
+                        />
+                      </Form.Item>
+                      <Form.Item name={[row.name, 'label']} label="Label">
+                        <Input placeholder="Site settings" />
+                      </Form.Item>
+                      <Form.Item name={[row.name, 'description']} label="Description">
+                        <Input placeholder="What this data file controls" />
+                      </Form.Item>
+                    </div>
+                    <FieldRows name={[row.name, 'fields']} label="Data fields" />
+                  </>
+                ),
+              }
+            })}
+          />
+          <div>
+            <Button onClick={() => add({ fields: [] })}>+ Add data file schema</Button>
+          </div>
+        </div>
+      )}
+    </Form.List>
+  )
+
+  const templates = (
+    <Form.List name="templateSchemas">
+      {(rows, { add, remove }) => (
+        <div style={{ display: 'grid', gap: 10 }}>
+          <p className="page-sub" style={{ margin: 0 }}>
+            Define frontmatter fields for Markdown files not inside a collection (exact path, wildcard like{' '}
+            <code>content/*.md</code>, or regex like <code>^content/[^/]+\.md$</code>).
+          </p>
+          <Collapse
+            defaultActiveKey={rows.slice(0, 1).map((r) => String(r.key))}
+            items={rows.map((row, idx) => {
+              const tpl = form.getFieldValue(['templateSchemas', row.name]) || {}
+              return {
+                key: String(row.key),
+                label: (
+                  <div className="collapse-title">
+                    <strong>{tpl.label || tpl.id || `Template ${idx + 1}`}</strong>
+                    {tpl.match && <span className="muted mono">{tpl.match}</span>}
+                  </div>
+                ),
+                extra: (
+                  <button
+                    type="button"
+                    className="remove-link"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      remove(row.name)
+                    }}
+                  >
+                    Remove
+                  </button>
+                ),
+                children: (
+                  <>
+                    <div className="row-grid">
+                      <Form.Item name={[row.name, 'id']} label="Template ID">
+                        <Input className="mono" placeholder="landing" />
+                      </Form.Item>
+                      <Form.Item name={[row.name, 'label']} label="Label">
+                        <Input placeholder="Landing page" />
+                      </Form.Item>
+                      <Form.Item name={[row.name, 'match']} label="Match path / pattern">
+                        <Input className="mono" placeholder="content/_index.md" />
+                      </Form.Item>
+                      <Form.Item name={[row.name, 'description']} label="Description">
+                        <Input placeholder="Optional note" />
+                      </Form.Item>
+                    </div>
+                    <FieldRows name={[row.name, 'fields']} label="Frontmatter fields" />
+                  </>
+                ),
+              }
+            })}
+          />
+          <div>
+            <Button onClick={() => add({ fields: [] })}>+ Add template schema</Button>
           </div>
         </div>
       )}
@@ -510,7 +985,7 @@ export default function SchemaEditor({
                 <Form.Item name={[row.name, 'collectionId']} label="Collection ID (blank = pending changes)">
                   <Select
                     allowClear
-                    options={(form.getFieldValue('collections') || []).map((c) => ({
+                    options={(form.getFieldValue('collections') || []).map((c: any) => ({
                       value: c?.id,
                       label: c?.label,
                     }))}
@@ -525,49 +1000,13 @@ export default function SchemaEditor({
     </Form.List>
   )
 
-  const cmsConfig = (
-    <div className="schema-card">
-      <div className="schema-card-head">
-        <span>CMS settings</span>
-      </div>
-      <div className="row-grid">
-        <Form.Item name="siteName" label="Display name">
-          <Input placeholder="My Hugo Site" />
-        </Form.Item>
-        <Form.Item name="contentPath" label="Content folder">
-          <Input className="mono" placeholder="content" />
-        </Form.Item>
-        <Form.Item name="dataPath" label="Data folder">
-          <Input className="mono" placeholder="data" />
-        </Form.Item>
-        <Form.Item name="layoutsPath" label="Layouts folder">
-          <Input className="mono" placeholder="layouts" />
-        </Form.Item>
-        <Form.Item name="defaultFormat" label="Default frontmatter">
-          <Select options={['yaml', 'toml', 'json'].map((v) => ({ value: v, label: v.toUpperCase() }))} />
-        </Form.Item>
-        <Form.Item name="defaultEditorMode" label="Default editor mode">
-          <Select
-            options={[
-              { value: 'gui', label: 'GUI editor' },
-              { value: 'raw', label: 'Raw file' },
-            ]}
-          />
-        </Form.Item>
-        <Form.Item name="autosave" label="Autosave drafts" valuePropName="checked">
-          <Switch />
-        </Form.Item>
-      </div>
-    </div>
-  )
-
   return (
     <Form form={form} layout="vertical" initialValues={toForm(structuredClone(schema))}>
       <div className="page-head">
         <div>
-          <h1>Schemas & Config</h1>
+          <h1>Schemas</h1>
           <p className="page-sub">
-            Configure collections, inline shortcodes, CMS behavior, and Ant Design components
+            Define fields for collections, data files, standalone templates, shortcodes, and dashboard widgets
           </p>
         </div>
         <div className="toolbar-row">
@@ -593,14 +1032,10 @@ export default function SchemaEditor({
         <Tabs
           items={[
             { key: 'c', label: 'Collections', children: collections },
+            { key: 'd', label: 'Data files', children: dataFiles },
+            { key: 't', label: 'Templates', children: templates },
             { key: 's', label: 'Shortcodes', children: shortcodes },
             { key: 'w', label: 'Dashboard', children: widgets },
-            { key: 'cms', label: 'CMS Config', children: cmsConfig },
-            {
-              key: 'theme',
-              label: 'AntD Theme',
-              children: <AntdThemeTab themeCfg={themeCfg} onChange={setThemeCfg} />,
-            },
           ]}
         />
       )}

@@ -6,6 +6,8 @@ import {
   blob,
   detectDataFormat,
   joinFrontmatter,
+  matchDataSchema,
+  matchTemplateSchema,
   parseDataFile,
   splitFrontmatter,
   stringifyDataFile,
@@ -30,11 +32,15 @@ export function Page({
   const { message } = AntApp.useApp()
   const isMd = path.endsWith('.md')
   const dataFormat = !isMd ? detectDataFormat(path) : null
+  const dataMatch = dataFormat ? matchDataSchema(path, repo.schema) : null
+  const dataFields = dataMatch?.schema.fields || []
+  const hasDataForm = !!dataFormat && dataFields.length > 0
   const hasGui = isMd || !!dataFormat
   const [source, setSource] = useState<string | undefined>(() => (!repo.at ? drafts[path] : undefined))
   const [mode, setMode] = useState<EditorMode>(() =>
     !hasGui ? 'raw' : initialMode || repo.schema.defaultEditorMode || 'gui',
   )
+  const [dataView, setDataView] = useState<'form' | 'tree'>(() => (hasDataForm ? 'form' : 'tree'))
   const [dirty, setDirty] = useState(false)
   const docRef = useRef<{
     format: 'yaml' | 'toml' | 'json'
@@ -120,12 +126,27 @@ export function Page({
         {hasGui && (
           <Segmented
             size="small"
-            value={mode}
-            onChange={(v) => switchMode(v as EditorMode)}
-            options={[
-              { value: 'gui', label: 'GUI' },
-              { value: 'raw', label: 'Raw' },
-            ]}
+            value={hasDataForm && mode === 'gui' ? dataView : mode}
+            onChange={(v) => {
+              if (hasDataForm && (v === 'form' || v === 'tree')) {
+                setDataView(v)
+                switchMode('gui')
+              } else {
+                switchMode(v as EditorMode)
+              }
+            }}
+            options={
+              hasDataForm
+                ? [
+                    { value: 'form', label: 'Form' },
+                    { value: 'tree', label: 'Tree' },
+                    { value: 'raw', label: 'Raw' },
+                  ]
+                : [
+                    { value: 'gui', label: 'GUI' },
+                    { value: 'raw', label: 'Raw' },
+                  ]
+            }
           />
         )}
       </div>
@@ -155,12 +176,21 @@ export function Page({
 
   if (dataFormat) {
     const parsed = parseDataFile(source, dataFormat)
+    const isPlainObj = parsed.value !== null && typeof parsed.value === 'object' && !Array.isArray(parsed.value)
+    const showForm = hasDataForm && dataView === 'form' && isPlainObj
     return (
       <div className="container">
         {header}
         <div className="data-sheet">
           <div className="schema-card-head" style={{ marginBottom: 14 }}>
-            <span className="mono muted">{dataFormat.toUpperCase()} data editor</span>
+            <div className="toolbar-row">
+              <span className="mono muted">{dataFormat.toUpperCase()} data editor</span>
+              {dataMatch && (
+                <span className="muted" style={{ fontSize: 12 }}>
+                  {dataMatch.schema.label || dataMatch.key}
+                </span>
+              )}
+            </div>
             {parsed.error && (
               <Button size="small" onClick={() => setMode('raw')}>
                 Fix syntax in Raw
@@ -171,12 +201,45 @@ export function Page({
             <div className="sc-err">
               Cannot parse {dataFormat.toUpperCase()}: {parsed.error}
             </div>
+          ) : showForm ? (
+            <>
+              {dataMatch?.schema.description && (
+                <p className="page-sub" style={{ marginBottom: 14 }}>
+                  {dataMatch.schema.description}
+                </p>
+              )}
+              <Form
+                key={`${path}-data-form`}
+                layout="vertical"
+                disabled={!!repo.at}
+                initialValues={parsed.value}
+                onValuesChange={(changed) => {
+                  const nextVal = { ...parsed.value, ...changed }
+                  persist(stringifyDataFile(nextVal, dataFormat))
+                }}
+              >
+                <div className="meta-grid">
+                  {dataFields.map((f) => (
+                    <Form.Item key={f.key} name={f.key} label={f.label || f.key}>
+                      <Field field={f} />
+                    </Form.Item>
+                  ))}
+                </div>
+              </Form>
+            </>
           ) : (
-            <DataNodeEditor
-              value={parsed.value}
-              readOnly={!!repo.at}
-              onChange={(nextVal) => persist(stringifyDataFile(nextVal, dataFormat))}
-            />
+            <>
+              {hasDataForm && dataView === 'form' && !isPlainObj && (
+                <p className="page-sub" style={{ marginBottom: 12 }}>
+                  Showing tree view because the root value is not a key-value object.
+                </p>
+              )}
+              <DataNodeEditor
+                value={parsed.value}
+                readOnly={!!repo.at}
+                onChange={(nextVal) => persist(stringifyDataFile(nextVal, dataFormat))}
+              />
+            </>
           )}
         </div>
       </div>
@@ -184,10 +247,14 @@ export function Page({
   }
 
   const doc = docRef.current!
-  const fields =
-    repo.schema.collections
-      .filter((c) => path.startsWith(c.pathPrefix + '/'))
-      .sort((a, b) => b.pathPrefix.length - a.pathPrefix.length)[0]?.fields || []
+  const matchedCol = repo.schema.collections
+    .filter((c) => path.startsWith(c.pathPrefix + '/'))
+    .sort((a, b) => b.pathPrefix.length - a.pathPrefix.length)[0]
+  const matchedTpl =
+    !matchedCol || !(matchedCol.fields && matchedCol.fields.length)
+      ? matchTemplateSchema(path, repo.schema)
+      : null
+  const fields = (matchedTpl?.fields?.length ? matchedTpl.fields : matchedCol?.fields) || []
   const extra = fields.filter((f) => f.key !== 'title')
   const data = Object.keys(repo.files).flatMap((p) => {
     const m = p.match(new RegExp(`^${repo.schema.dataPath}/(.+)\\.(ya?ml|toml|json)$`))
@@ -198,6 +265,11 @@ export function Page({
     <div className="container-narrow">
       {header}
       <div className="editor-sheet">
+        {matchedTpl && (
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+            Template: {matchedTpl.label || matchedTpl.id}
+          </div>
+        )}
         <Form
           key={`${path}-${doc.start.length}`}
           layout="vertical"
