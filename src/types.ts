@@ -9,9 +9,48 @@ export type FieldType =
   | 'color'
   | 'object'
 
+export const FIELD_TYPES: FieldType[] = [
+  'string',
+  'text',
+  'number',
+  'boolean',
+  'date',
+  'list',
+  'select',
+  'color',
+  'object',
+]
+
 export type FrontmatterFormat = 'yaml' | 'toml' | 'json'
 export type EditorMode = 'gui' | 'raw'
-export type NavDisplayMode = 'list' | 'tabs' | 'collapse' | 'steps' | 'menu' | 'segmented'
+export type NavDisplayMode =
+  | 'list'
+  | 'tabs'
+  | 'collapse'
+  | 'steps'
+  | 'menu'
+  | 'segmented'
+  | 'carousel'
+
+export const NAV_MODES: NavDisplayMode[] = [
+  'list',
+  'tabs',
+  'collapse',
+  'steps',
+  'menu',
+  'segmented',
+  'carousel',
+]
+
+export const NAV_MODE_LABELS: Record<NavDisplayMode, string> = {
+  list: 'List',
+  tabs: 'Tabs',
+  collapse: 'Collapse',
+  steps: 'Steps',
+  menu: 'Menu',
+  segmented: 'Segmented',
+  carousel: 'Carousel / Slides',
+}
 
 export interface FieldSchema {
   key: string

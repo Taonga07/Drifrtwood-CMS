@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import Icon from './Icon.svelte'
   import type { NavDisplayMode } from './types'
 
   export interface NavItem {
@@ -24,6 +25,24 @@
   )
   let currentIdx = $derived(Math.max(0, items.findIndex((i) => i.key === currentKey)))
   let openKeys = $state<Record<string, boolean>>({})
+
+  function goToSlide(idx: number) {
+    if (!items.length) return
+    const next = ((idx % items.length) + items.length) % items.length
+    activeKey = items[next].key
+  }
+
+  function handleCarouselKey(e: KeyboardEvent) {
+    const tag = (e.target as HTMLElement | null)?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      goToSlide(currentIdx - 1)
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      goToSlide(currentIdx + 1)
+    }
+  }
 </script>
 
 {#if !items.length}
@@ -120,5 +139,57 @@
       </div>
     </div>
     {@render renderItem(items[currentIdx], currentIdx)}
+  </div>
+{:else if mode === 'carousel'}
+  <div
+    class="carousel"
+    role="region"
+    aria-roledescription="carousel"
+    aria-label="Slides"
+    onkeydown={handleCarouselKey}
+  >
+    <div class="carousel-head">
+      <button
+        type="button"
+        class="btn btn-sm btn-icon"
+        aria-label="Previous slide"
+        disabled={items.length <= 1}
+        onclick={() => goToSlide(currentIdx - 1)}
+      >
+        <Icon name="chevron-left" size={14} />
+      </button>
+      <div class="carousel-meta">
+        <span class="carousel-title">{items[currentIdx].label}</span>
+        <span class="count tabular">{currentIdx + 1} / {items.length}</span>
+      </div>
+      <button
+        type="button"
+        class="btn btn-sm btn-icon"
+        aria-label="Next slide"
+        disabled={items.length <= 1}
+        onclick={() => goToSlide(currentIdx + 1)}
+      >
+        <Icon name="chevron-right" size={14} />
+      </button>
+    </div>
+    <div class="carousel-body" role="group" aria-roledescription="slide" aria-label={`Slide ${currentIdx + 1} of ${items.length}`}>
+      {@render renderItem(items[currentIdx], currentIdx)}
+    </div>
+    {#if items.length > 1}
+      <div class="carousel-dots" role="tablist" aria-label="Choose slide">
+        {#each items as item, i (item.key)}
+          <button
+            type="button"
+            role="tab"
+            class="carousel-dot"
+            class:active={i === currentIdx}
+            aria-selected={i === currentIdx}
+            aria-label={`Slide ${i + 1}: ${item.label}`}
+            title={item.label}
+            onclick={() => (activeKey = item.key)}
+          ></button>
+        {/each}
+      </div>
+    {/if}
   </div>
 {/if}

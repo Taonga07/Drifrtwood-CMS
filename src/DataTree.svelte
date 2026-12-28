@@ -3,9 +3,7 @@
   import NavContainer from './NavContainer.svelte'
   import DataTree from './DataTree.svelte'
   import { clone } from './frontmatter'
-  import type { FieldSchema, NavDisplayMode } from './types'
-
-  const NAV_MODES: NavDisplayMode[] = ['list', 'tabs', 'collapse', 'steps', 'menu', 'segmented']
+  import { NAV_MODES, NAV_MODE_LABELS, type FieldSchema, type NavDisplayMode } from './types'
 
   const DEFAULTS: Record<string, any> = {
     string: '',
@@ -201,13 +199,13 @@
         {/if}
         <select
           class="select select-sm"
-          style="width: 112px"
+          style="width: 142px"
           aria-label="Data display mode"
           value={viewMode}
           onchange={(e) => (viewModeOverride = (e.currentTarget as HTMLSelectElement).value as NavDisplayMode)}
         >
           {#each NAV_MODES as m (m)}
-            <option value={m}>{m}</option>
+            <option value={m}>{NAV_MODE_LABELS[m]}</option>
           {/each}
         </select>
       </div>

@@ -21,6 +21,8 @@
     | 'menu'
     | 'more'
     | 'chevron-down'
+    | 'chevron-left'
+    | 'chevron-right'
     | 'plus'
     | 'trash'
     | 'edit'
@@ -138,6 +140,10 @@
     <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
   {:else if name === 'chevron-down'}
     <path d="m6 9 6 6 6-6" />
+  {:else if name === 'chevron-left'}
+    <path d="m15 18-6-6 6-6" />
+  {:else if name === 'chevron-right'}
+    <path d="m9 18 6-6-6-6" />
   {:else if name === 'plus'}
     <path d="M12 5v14M5 12h14" />
   {:else if name === 'trash'}
