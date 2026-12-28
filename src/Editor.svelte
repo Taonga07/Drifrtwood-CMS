@@ -1,20 +1,31 @@
 <script lang="ts">
-  import DataTree from './DataTree.svelte'
-  import Field from './Field.svelte'
-  import Icon from './Icon.svelte'
-  import NavContainer from './NavContainer.svelte'
-  import ShortcodeNodeView from './ShortcodeNode.svelte'
+  import Ui from './Ui.svelte'
   import {
+    NAV_MODES,
+    NAV_MODE_LABELS,
+    blockId,
+    blocksToMarkdown,
     clone,
+    createSc,
     detectDataFormat,
+    isSafeUrl,
     joinFrontmatter,
     liveUrlForPage,
+    markdownToBlocks,
     pageStatus,
     parseDataFile,
+    parseSc,
+    printSc,
+    scParams,
     splitFrontmatter,
     stringifyDataFile,
-  } from './frontmatter'
-  import { create, params, parse as parseSc, print as printSc } from './shortcodes'
+    type BlockType,
+    type EditorBlock,
+    type FieldSchema,
+    type FrontmatterFormat,
+    type NavDisplayMode,
+    type ShortcodeNode,
+  } from './core'
   import {
     allPaths,
     app,
@@ -26,889 +37,939 @@
     saveDraft,
     uploadImageAsset,
   } from './store.svelte'
-  import type { BlockType, EditorBlock, EditorMode, FrontmatterFormat, ShortcodeNode } from './types'
 
   let {
     path,
     initialMode = undefined,
   }: {
     path: string
-    initialMode?: EditorMode
+    initialMode?: 'gui' | 'raw'
   } = $props()
 
-  const uid = () => `b_${Math.random().toString(36).slice(2, 8)}`
-  const BLOCK_LABELS: Record<BlockType, string> = {
-    text: 'Text',
-    h1: 'Heading 1',
-    h2: 'Heading 2',
-    h3: 'Heading 3',
-    ul: 'Bullet list',
-    ol: 'Numbered list',
-    quote: 'Quote',
-    code: 'Code block',
-    table: 'Table (raw)',
-    divider: 'Divider',
-    html: 'Raw HTML',
-    shortcode: 'Shortcode',
-    data: 'Data block',
-  }
-
   let schema = $derived(getEffectiveSchema())
+  let paths = $derived(allPaths())
+  let isReadOnly = $derived(!!app.repo?.at)
+  let siteUrl = $derived(getEffectiveSiteUrl())
   let isMd = $derived(path.endsWith('.md'))
-  let dataFormat = $derived(!isMd ? detectDataFormat(path) : null)
-  let hasGui = $derived(isMd || !!dataFormat)
-  let readOnly = $derived(!!app.repo?.at)
+  let dataFmt = $derived(!isMd ? detectDataFormat(path) : null)
+  let isData = $derived(!!dataFmt)
 
-  let loading = $state(true)
-  let rawText = $state('')
-  let mode = $state<EditorMode>('gui')
-  let dataView = $state<'form' | 'tree'>('tree')
+  // Mode: 'gui' (Page/Form), 'tree' (Data tree), 'raw' (Source)
+  let viewMode = $state<'gui' | 'tree' | 'raw'>('gui')
+  let rawSource = $state('')
+  let loadedPath = $state('')
+  let loading = $state(false)
   let dirty = $state(false)
 
-  // Markdown state
+  // Frontmatter & markdown block state
   let fmFormat = $state<FrontmatterFormat>('yaml')
   let meta = $state<Record<string, any>>({})
+  let fmExpanded = $state(true)
+  let fmDisplayOverride = $state<NavDisplayMode | null>(null)
+  let fmActiveTab = $state('')
+  let addingProp = $state(false)
+  let newPropKey = $state('')
+  let newPropVal = $state('')
+
+  // Zero-Tiptap Notion-like block array
   let blocks = $state<EditorBlock[]>([])
-  let scAsts = $state<Record<string, ShortcodeNode | null>>({})
-
-  // Undo/redo history
-  let undoStack = $state<EditorBlock[][]>([])
-  let redoStack = $state<EditorBlock[][]>([])
-
-  // Block UI state
+  let past = $state<EditorBlock[][]>([])
+  let future = $state<EditorBlock[][]>([])
+  let astCache = $state<Record<string, ShortcodeNode>>({})
   let dragIdx = $state<number | null>(null)
-  let overIdx = $state<number | null>(null)
-  let insertAt = $state<number | null>(null)
-  let insertQuery = $state('')
-  let fmOpen = $state(true)
-  let fmtBar = $state<{ x: number; y: number; blockIdx: number; start: number; end: number } | null>(null)
+  let dragOverIdx = $state<number | null>(null)
+  let focusedBlockId = $state<string | null>(null)
+  let fileInput = $state<HTMLInputElement | null>(null)
 
-  const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // Popovers & menus
+  let scPickerOpen = $state(false)
+  let scPickerQuery = $state('')
+  let slashState = $state<{ blockId: string; x: number; y: number; query: string; index: number } | null>(null)
+  let blockMenuState = $state<{ blockId: string; x: number; y: number } | null>(null)
+  let fmtBar = $state<{ blockId: string; el: HTMLTextAreaElement; start: number; end: number; x: number; y: number } | null>(null)
+  let linkMode = $state(false)
+  let linkUrl = $state('')
 
-  let dataFiles = $derived(
-    allPaths().flatMap((p) => {
-      const m = p.match(new RegExp(`^${escRe(schema.dataPath)}/(.+)\\.(ya?ml|toml|json)$`))
-      return m ? [{ name: m[1], path: p }] : []
-    }),
+  // Data file state
+  let dataActiveTab = $state('')
+  let dataParsed = $derived(isData && dataFmt ? parseDataFile(rawSource, dataFmt) : { value: null, error: null })
+
+  // Schema matching (collections, templates, data files)
+  let matchedCol = $derived.by(() => {
+    if (!isMd) return undefined
+    return schema.collections
+      .filter((c) => path.startsWith(c.pathPrefix.replace(/\/+$/, '') + '/'))
+      .sort((a, b) => b.pathPrefix.length - a.pathPrefix.length)[0]
+  })
+
+  let matchedTemplateSchema = $derived.by(() => {
+    if (!isMd || !schema.templateSchemas) return undefined
+    const tpls = schema.templateSchemas
+    const layouts = schema.layoutsPath.replace(/\/+$/, '')
+    const isIndex = /\/_index\.md$/i.test(path)
+    const kind = isIndex ? 'list' : 'single'
+    const candidates: string[] = []
+    if (meta.type) candidates.push(`${layouts}/${String(meta.type)}/${kind}.html`)
+    if (meta.layout) {
+      if (matchedCol) candidates.push(`${layouts}/${matchedCol.id}/${String(meta.layout)}.html`)
+      candidates.push(`${layouts}/_default/${String(meta.layout)}.html`)
+    }
+    if (matchedCol) candidates.push(`${layouts}/${matchedCol.id}/${kind}.html`)
+    candidates.push(`${layouts}/_default/${kind}.html`)
+    for (const c of candidates) if (c in tpls) return tpls[c]
+    return Object.entries(tpls).find(([k]) => matchedCol && k.endsWith(`/${matchedCol.id}/${kind}.html`))?.[1]
+  })
+
+  let fmDisplay = $derived<NavDisplayMode>(
+    fmDisplayOverride ?? matchedTemplateSchema?.display ?? matchedCol?.display ?? 'list',
   )
 
   let matchedDataSchema = $derived.by(() => {
-    if (!dataFormat || !schema.dataSchemas) return null
-    const rel = path.startsWith(schema.dataPath + '/') ? path.slice(schema.dataPath.length + 1) : path
+    if (!isData || !schema.dataSchemas) return undefined
+    const ds = schema.dataSchemas
+    const dataRoot = schema.dataPath.replace(/\/+$/, '') + '/'
+    const rel = path.startsWith(dataRoot) ? path.slice(dataRoot.length) : path
     const stem = rel.replace(/\.(ya?ml|toml|json)$/i, '')
-    return schema.dataSchemas[path] || schema.dataSchemas[rel] || schema.dataSchemas[stem] || null
+    return ds[path] || ds[rel] || ds[stem]
   })
 
-  let matchedCol = $derived(
-    schema.collections
-      .filter((c) => path.startsWith(c.pathPrefix + '/'))
-      .sort((a, b) => b.pathPrefix.length - a.pathPrefix.length)[0],
+  let dataDisplay = $derived<NavDisplayMode>(matchedDataSchema?.display || 'list')
+
+  let fmSchemaFields = $derived<FieldSchema[]>(
+    matchedTemplateSchema?.fields?.length ? matchedTemplateSchema.fields : matchedCol?.fields || [],
   )
-  let extraFields = $derived((matchedCol?.fields || []).filter((f) => f.key !== 'title'))
-  let liveUrl = $derived(liveUrlForPage(getEffectiveSiteUrl(app.repo?.site), schema.contentPath, path))
+
+  let allFmFields = $derived.by<FieldSchema[]>(() => {
+    const out: FieldSchema[] = []
+    const seen = new Set<string>(['title'])
+    for (const f of fmSchemaFields) {
+      if (!f.key || seen.has(f.key)) continue
+      seen.add(f.key)
+      out.push(f)
+    }
+    for (const k of Object.keys(meta)) {
+      if (seen.has(k)) continue
+      seen.add(k)
+      const v = meta[k]
+      const type = Array.isArray(v)
+        ? 'list'
+        : v !== null && typeof v === 'object'
+          ? 'object'
+          : typeof v === 'boolean'
+            ? 'boolean'
+            : typeof v === 'number'
+              ? 'number'
+              : /^\d{4}-\d{2}-\d{2}/.test(String(v || ''))
+                ? 'date'
+                : 'string'
+      out.push({ key: k, label: k, type, display: 'list' })
+    }
+    return out
+  })
+
+  let fmNavItems = $derived(allFmFields.map((f) => ({ key: f.key, label: f.label || f.key })))
   let status = $derived(isMd ? pageStatus(meta) : null)
+  let liveUrl = $derived(isMd ? liveUrlForPage(siteUrl, schema.contentPath, path) : null)
+  let wordCount = $derived.by(() => {
+    const txt = [meta.title || '', ...blocks.filter((b) => b.type !== 'divider').map((b) => b.content)].join(' ')
+    const m = txt.trim().match(/\S+/g)
+    return m ? m.length : 0
+  })
+  let readMins = $derived(Math.max(1, Math.round(wordCount / 220)))
 
-  function parseMarkdownToBlocks(md: string): EditorBlock[] {
-    if (!md.trim()) return [{ id: uid(), type: 'text', content: '' }]
-    const out: EditorBlock[] = []
-    const lines = md.replace(/\r\n/g, '\n').split('\n')
-    let i = 0
-    while (i < lines.length) {
-      const line = lines[i]
-      if (!line.trim()) {
-        i++
-        continue
-      }
-      if (/^```/.test(line)) {
-        const lang = line.slice(3).trim()
-        const buf: string[] = []
-        i++
-        while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++])
-        i++
-        out.push({ id: uid(), type: 'code', content: buf.join('\n'), lang })
-        continue
-      }
-      if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(line.trim())) {
-        out.push({ id: uid(), type: 'divider', content: '---' })
-        i++
-        continue
-      }
-      if (/^\{\{[<%]/.test(line.trim())) {
-        const openName = line.trim().match(/^\{\{[<%]\s*([\w./-]+)/)?.[1]
-        const isSelf = /\/\s*[%>]\}\}$/.test(line.trim())
-        const buf = [line]
-        i++
-        if (openName && !isSelf) {
-          const safeName = escRe(openName)
-          if (!new RegExp(`\\{\\{[<%]\\s*/\\s*${safeName}\\s*[%>]\\}\\}`).test(line)) {
-            let depth = 1
-            while (i < lines.length && depth > 0) {
-              const cur = lines[i++]
-              buf.push(cur)
-              if (new RegExp(`\\{\\{[<%]\\s*${safeName}\\b`).test(cur) && !/\/\s*[%>]\}\}$/.test(cur)) depth++
-              if (new RegExp(`\\{\\{[<%]\\s*/\\s*${safeName}\\b`).test(cur)) depth--
-            }
-          }
-        }
-        const src = buf.join('\n')
-        const isData = openName === 'data'
-        out.push({ id: uid(), type: isData ? 'data' : 'shortcode', content: src })
-        continue
-      }
-      if (/^###\s+/.test(line)) {
-        out.push({ id: uid(), type: 'h3', content: line.slice(4) })
-        i++
-        continue
-      }
-      if (/^##\s+/.test(line)) {
-        out.push({ id: uid(), type: 'h2', content: line.slice(3) })
-        i++
-        continue
-      }
-      if (/^#\s+/.test(line)) {
-        out.push({ id: uid(), type: 'h1', content: line.slice(2) })
-        i++
-        continue
-      }
-      if (/^>\s?/.test(line)) {
-        const buf: string[] = []
-        while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ''))
-        out.push({ id: uid(), type: 'quote', content: buf.join('\n') })
-        continue
-      }
-      if (/^[-*+]\s+/.test(line)) {
-        const buf: string[] = []
-        while (i < lines.length && /^[-*+]\s+/.test(lines[i])) buf.push(lines[i++].replace(/^[-*+]\s+/, ''))
-        out.push({ id: uid(), type: 'ul', content: buf.join('\n') })
-        continue
-      }
-      if (/^\d+\.\s+/.test(line)) {
-        const buf: string[] = []
-        while (i < lines.length && /^\d+\.\s+/.test(lines[i])) buf.push(lines[i++].replace(/^\d+\.\s+/, ''))
-        out.push({ id: uid(), type: 'ol', content: buf.join('\n') })
-        continue
-      }
-      if (/^\|/.test(line.trim())) {
-        const buf: string[] = []
-        while (i < lines.length && /^\|/.test(lines[i].trim())) buf.push(lines[i++])
-        out.push({ id: uid(), type: 'table', content: buf.join('\n') })
-        continue
-      }
-      if (/^<[a-zA-Z]/.test(line.trim())) {
-        const buf: string[] = []
-        while (i < lines.length && lines[i].trim()) buf.push(lines[i++])
-        out.push({ id: uid(), type: 'html', content: buf.join('\n') })
-        continue
-      }
-      const buf: string[] = []
-      while (
-        i < lines.length &&
-        lines[i].trim() &&
-        !/^(#{1,3}\s+|```|>|[-*+]\s+|\d+\.\s+|\||\{\{[<%]|---$)/.test(lines[i].trim())
-      ) {
-        buf.push(lines[i++])
-      }
-      out.push({ id: uid(), type: 'text', content: buf.join('\n') })
-    }
-    return out.length ? out : [{ id: uid(), type: 'text', content: '' }]
-  }
+  // Available shortcodes for picker / slash menu
+  let scNames = $derived(Object.keys(schema.shortcodeSchemas || {}).sort())
+  let filteredScNames = $derived.by(() => {
+    const q = scPickerQuery.trim().toLowerCase()
+    return q ? scNames.filter((n) => n.toLowerCase().includes(q) || (schema.shortcodeSchemas[n]?.description || '').toLowerCase().includes(q)) : scNames
+  })
 
-  function serializeBlocks(list: EditorBlock[]): string {
-    return list
-      .map((b) => {
-        if (b.type === 'h1') return `# ${b.content}`
-        if (b.type === 'h2') return `## ${b.content}`
-        if (b.type === 'h3') return `### ${b.content}`
-        if (b.type === 'quote') return b.content.split('\n').map((l) => `> ${l}`).join('\n')
-        if (b.type === 'ul') return b.content.split('\n').filter((l) => l.length).map((l) => `- ${l}`).join('\n')
-        if (b.type === 'ol') return b.content.split('\n').filter((l) => l.length).map((l, idx) => `${idx + 1}. ${l}`).join('\n')
-        if (b.type === 'code') return `\`\`\`${b.lang || ''}\n${b.content}\n\`\`\``
-        if (b.type === 'divider') return '---'
-        return b.content
-      })
-      .filter((s) => s.trim() !== '')
-      .join('\n\n')
-  }
+  const BLOCK_TYPES: { type: BlockType; label: string; desc: string; hint: string }[] = [
+    { type: 'text', label: 'Text', desc: 'Plain paragraph', hint: 'p' },
+    { type: 'h1', label: 'Heading 1', desc: 'Large section title', hint: '#' },
+    { type: 'h2', label: 'Heading 2', desc: 'Medium section heading', hint: '##' },
+    { type: 'h3', label: 'Heading 3', desc: 'Small subsection heading', hint: '###' },
+    { type: 'ul', label: 'Bullet list', desc: 'Unordered list items', hint: '-' },
+    { type: 'ol', label: 'Numbered list', desc: 'Ordered list items', hint: '1.' },
+    { type: 'quote', label: 'Quote', desc: 'Callout / blockquote', hint: '>' },
+    { type: 'code', label: 'Code block', desc: 'Fenced source code', hint: '```' },
+    { type: 'table', label: 'Table', desc: 'Markdown pipe table', hint: '|' },
+    { type: 'divider', label: 'Divider', desc: 'Horizontal separator', hint: '---' },
+    { type: 'html', label: 'Raw HTML', desc: 'Embedded HTML block', hint: '<>' },
+    { type: 'data', label: 'Data ref', desc: 'Reference a Hugo data file', hint: 'data' },
+  ]
 
-  function syncScAst(list: EditorBlock[]) {
-    const next: Record<string, ShortcodeNode | null> = {}
-    for (const b of list) {
-      if (b.type === 'shortcode' || b.type === 'data') {
-        const parsed = parseSc(b.content)
-        next[b.id] = typeof parsed[0] === 'object' ? parsed[0] : null
-      }
-    }
-    scAsts = next
-  }
+  let slashItems = $derived.by(() => {
+    if (!slashState) return []
+    const q = slashState.query.trim().toLowerCase()
+    const base = BLOCK_TYPES.map((b) => ({ id: `blk:${b.type}`, kind: 'block' as const, blockType: b.type, label: b.label, desc: b.desc, hint: b.hint }))
+    const scs = scNames.map((n) => ({
+      id: `sc:${n}`,
+      kind: 'shortcode' as const,
+      scName: n,
+      label: `{{< ${n} >}}`,
+      desc: schema.shortcodeSchemas[n]?.description || 'Hugo shortcode',
+      hint: 'sc',
+    }))
+    const all = [...base, ...scs]
+    return q ? all.filter((i) => i.label.toLowerCase().includes(q) || i.desc.toLowerCase().includes(q)) : all
+  })
 
-  function loadFromRaw(source: string) {
-    rawText = source
-    if (isMd) {
-      const split = splitFrontmatter(source, schema.defaultFormat)
-      fmFormat = split.format
-      meta = { ...split.meta }
-      const parsed = parseMarkdownToBlocks(split.body)
-      blocks = parsed
-      syncScAst(parsed)
-      undoStack = []
-      redoStack = []
-    }
-  }
-
+  // Load file on path change
   $effect(() => {
-    const targetPath = path
+    const p = path
+    if (!p || p === loadedPath) return
+    loadedPath = p
     loading = true
-    readText(targetPath).then((src) => {
-      if (path !== targetPath) return
-      loadFromRaw(src)
-      mode = !hasGui ? 'raw' : initialMode || schema.defaultEditorMode || 'gui'
-      dataView = matchedDataSchema?.fields?.length ? 'form' : 'tree'
-      dirty = false
+    dirty = false
+    fmDisplayOverride = null
+    past = []
+    future = []
+    astCache = {}
+    slashState = null
+    blockMenuState = null
+    fmtBar = null
+    scPickerOpen = false
+    const startMode = initialMode ?? (p.endsWith('.md') || detectDataFormat(p) ? schema.defaultEditorMode : 'raw')
+    viewMode = startMode === 'raw' ? 'raw' : 'gui'
+    readText(p).then((text) => {
+      rawSource = text
+      if (p.endsWith('.md')) hydrateFromMarkdown(text)
       loading = false
     })
   })
 
-  function persistText(next: string) {
-    rawText = next
-    if (readOnly) return
-    if (schema.autosave !== false) {
-      saveDraft(path, next)
-      dirty = false
-    } else {
-      dirty = true
+  function hydrateFromMarkdown(source: string) {
+    const split = splitFrontmatter(source, schema.defaultFormat)
+    fmFormat = split.format
+    meta = clone(split.meta)
+    blocks = markdownToBlocks(split.body)
+    astCache = {}
+  }
+
+  function serializeMarkdown(): string {
+    return joinFrontmatter(meta, blocksToMarkdown(blocks), fmFormat)
+  }
+
+  function switchViewMode(next: 'gui' | 'tree' | 'raw') {
+    if (next === viewMode) return
+    if (isMd) {
+      if (viewMode === 'raw' && next === 'gui') hydrateFromMarkdown(rawSource)
+      else if (viewMode === 'gui' && next === 'raw') rawSource = serializeMarkdown()
     }
+    viewMode = next
+    fmtBar = null
+    slashState = null
+    blockMenuState = null
   }
 
-  function pushUndo() {
-    undoStack = [...undoStack.slice(-40), clone(blocks)]
-    redoStack = []
+  function persist(silent = false) {
+    if (isReadOnly) return
+    const nextText = isMd && viewMode === 'gui' ? serializeMarkdown() : rawSource
+    if (isMd && viewMode === 'gui') rawSource = nextText
+    saveDraft(path, nextText)
+    dirty = false
+    if (!silent) notify(`Saved ${path} to drafts`, 'ok')
   }
 
-  function commitBlocks() {
-    persistText(joinFrontmatter(meta, serializeBlocks(blocks), fmFormat))
+  function markChanged(autosaveNow = false) {
+    dirty = true
+    if (schema.autosave && autosaveNow && !isReadOnly) persist(true)
+  }
+
+  function pushHistory() {
+    past = [...past.slice(-59), clone(blocks)]
+    future = []
   }
 
   function undo() {
-    if (!undoStack.length) return
-    redoStack = [...redoStack, clone(blocks)]
-    blocks = undoStack[undoStack.length - 1]
-    undoStack = undoStack.slice(0, -1)
-    syncScAst(blocks)
-    commitBlocks()
+    if (!past.length) return
+    future = [clone(blocks), ...future.slice(0, 59)]
+    blocks = past[past.length - 1]
+    past = past.slice(0, -1)
+    astCache = {}
+    markChanged(true)
   }
 
   function redo() {
-    if (!redoStack.length) return
-    undoStack = [...undoStack, clone(blocks)]
-    blocks = redoStack[redoStack.length - 1]
-    redoStack = redoStack.slice(0, -1)
-    syncScAst(blocks)
-    commitBlocks()
+    if (!future.length) return
+    past = [...past.slice(-59), clone(blocks)]
+    blocks = future[0]
+    future = future.slice(1)
+    astCache = {}
+    markChanged(true)
   }
 
-  function switchMode(next: EditorMode) {
-    if (next === 'gui' && isMd) loadFromRaw(rawText)
-    mode = next
+  function updateBlock(id: string, patch: Partial<EditorBlock>) {
+    const idx = blocks.findIndex((b) => b.id === id)
+    if (idx === -1) return
+    blocks[idx] = { ...blocks[idx], ...patch }
+    markChanged(true)
   }
 
-  function insertBlock(at: number, type: BlockType, extra = '') {
-    pushUndo()
-    let content = ''
-    if (type === 'divider') content = '---'
-    else if (type === 'table') content = '| Col 1 | Col 2 |\n| --- | --- |\n| Val 1 | Val 2 |'
-    else if (type === 'shortcode') {
-      const name = extra || Object.keys(schema.shortcodeSchemas)[0] || 'callout'
-      content = printSc(create(name, schema.shortcodeSchemas[name]))
-    } else if (type === 'data') {
-      const file = extra || dataFiles[0]?.name || 'site'
-      content = `{{< data file="${file}" >}}`
-    }
-    const blk: EditorBlock = { id: uid(), type, content }
-    blocks = [...blocks.slice(0, at + 1), blk, ...blocks.slice(at + 1)]
-    if (type === 'shortcode' || type === 'data') syncScAst(blocks)
-    insertAt = null
-    insertQuery = ''
-    commitBlocks()
+  function insertBlockAfter(afterIdx: number, block: EditorBlock) {
+    pushHistory()
+    blocks.splice(afterIdx + 1, 0, block)
+    focusedBlockId = block.id
+    markChanged(true)
+    requestAnimationFrame(() => {
+      document.getElementById(`blk-in-${block.id}`)?.focus()
+    })
   }
 
-  function moveBlock(i: number, dir: -1 | 1) {
-    const j = i + dir
-    if (j < 0 || j >= blocks.length) return
-    pushUndo()
-    const next = [...blocks]
-    ;[next[i], next[j]] = [next[j], next[i]]
-    blocks = next
-    commitBlocks()
-  }
-
-  function duplicateBlock(i: number) {
-    pushUndo()
-    const copy = { ...clone(blocks[i]), id: uid() }
-    blocks = [...blocks.slice(0, i + 1), copy, ...blocks.slice(i + 1)]
-    syncScAst(blocks)
-    commitBlocks()
-  }
-
-  function deleteBlock(i: number) {
-    pushUndo()
-    const next = blocks.filter((_, idx) => idx !== i)
-    blocks = next.length ? next : [{ id: uid(), type: 'text', content: '' }]
-    commitBlocks()
-  }
-
-  function handleBlockInput(i: number, el: HTMLTextAreaElement) {
-    const val = el.value
-    const blk = blocks[i]
-    // Markdown typing shortcuts on text blocks
-    if (blk.type === 'text') {
-      if (val === '# ') { blk.type = 'h1'; blk.content = '' }
-      else if (val === '## ') { blk.type = 'h2'; blk.content = '' }
-      else if (val === '### ') { blk.type = 'h3'; blk.content = '' }
-      else if (val === '- ' || val === '* ') { blk.type = 'ul'; blk.content = '' }
-      else if (val === '1. ') { blk.type = 'ol'; blk.content = '' }
-      else if (val === '> ') { blk.type = 'quote'; blk.content = '' }
-      else if (val === '```') { blk.type = 'code'; blk.content = '' }
-      else if (val === '---') { blk.type = 'divider'; blk.content = '---' }
-      else if (val === '/') { blk.content = ''; insertAt = i; insertQuery = '' }
-      else blk.content = val
+  function removeBlock(idx: number) {
+    pushHistory()
+    if (blocks.length === 1) {
+      blocks[0] = { id: blockId(), type: 'text', content: '' }
     } else {
-      blk.content = val
+      blocks.splice(idx, 1)
     }
-    el.style.height = 'auto'
-    el.style.height = el.scrollHeight + 'px'
-    commitBlocks()
+    astCache = {}
+    markChanged(true)
   }
 
-  function handleSelectText(i: number, e: MouseEvent | KeyboardEvent) {
+  function duplicateBlock(idx: number) {
+    pushHistory()
+    const copy: EditorBlock = { ...clone(blocks[idx]), id: blockId() }
+    blocks.splice(idx + 1, 0, copy)
+    markChanged(true)
+  }
+
+  function moveBlock(from: number, to: number) {
+    if (to < 0 || to >= blocks.length || from === to) return
+    pushHistory()
+    const [item] = blocks.splice(from, 1)
+    blocks.splice(to, 0, item)
+    markChanged(true)
+  }
+
+  function getOrParseAst(b: EditorBlock): ShortcodeNode | null {
+    const cached = astCache[b.id]
+    if (cached) return cached
+    const parsed = parseSc(b.content).find((n): n is ShortcodeNode => typeof n !== 'string')
+    if (parsed) {
+      astCache[b.id] = parsed
+      return parsed
+    }
+    return null
+  }
+
+  function syncShortcodeBlock(id: string) {
+    const node = astCache[id]
+    if (!node) return
+    updateBlock(id, { content: printSc(node) })
+  }
+
+  function insertShortcodeBlock(name: string, afterIdx?: number) {
+    const idx = afterIdx ?? (focusedBlockId ? blocks.findIndex((b) => b.id === focusedBlockId) : blocks.length - 1)
+    const targetIdx = idx >= 0 ? idx : blocks.length - 1
+    const scDef = schema.shortcodeSchemas[name]
+    const node = createSc(name, scDef)
+    const blk: EditorBlock = { id: blockId(), type: name === 'data' ? 'data' : 'shortcode', content: printSc(node) }
+    astCache[blk.id] = node
+    insertBlockAfter(targetIdx, blk)
+    scPickerOpen = false
+    scPickerQuery = ''
+  }
+
+  function autoGrow(el: HTMLTextAreaElement) {
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }
+
+  function handleBlockInput(b: EditorBlock, idx: number, e: Event) {
     const el = e.currentTarget as HTMLTextAreaElement
-    if (el.selectionStart === el.selectionEnd) {
-      fmtBar = null
+    const val = el.value
+    autoGrow(el)
+
+    // Markdown typing shortcuts
+    if (b.type === 'text') {
+      if (val === '# ') { pushHistory(); updateBlock(b.id, { type: 'h1', content: '' }); return }
+      if (val === '## ') { pushHistory(); updateBlock(b.id, { type: 'h2', content: '' }); return }
+      if (val === '### ') { pushHistory(); updateBlock(b.id, { type: 'h3', content: '' }); return }
+      if (val === '- ' || val === '* ') { pushHistory(); updateBlock(b.id, { type: 'ul', content: '' }); return }
+      if (val === '1. ') { pushHistory(); updateBlock(b.id, { type: 'ol', content: '' }); return }
+      if (val === '> ') { pushHistory(); updateBlock(b.id, { type: 'quote', content: '' }); return }
+      if (val === '```') { pushHistory(); updateBlock(b.id, { type: 'code', lang: '', content: '' }); return }
+      if (val === '---') { pushHistory(); updateBlock(b.id, { type: 'divider', content: '---' }); insertBlockAfter(idx, { id: blockId(), type: 'text', content: '' }); return }
+      if (val.startsWith('/')) {
+        const rect = el.getBoundingClientRect()
+        slashState = { blockId: b.id, x: Math.min(rect.left, window.innerWidth - 330), y: Math.min(rect.bottom + 4, window.innerHeight - 340), query: val.slice(1), index: 0 }
+      } else if (slashState?.blockId === b.id) {
+        slashState = null
+      }
+    } else if (slashState?.blockId === b.id) {
+      slashState = null
+    }
+
+    updateBlock(b.id, { content: val })
+  }
+
+  function applySlashItem(item: (typeof slashItems)[number]) {
+    if (!slashState) return
+    const idx = blocks.findIndex((b) => b.id === slashState!.blockId)
+    if (idx === -1) return
+    const target = blocks[idx]
+    slashState = null
+    pushHistory()
+    if (item.kind === 'shortcode') {
+      const node = createSc(item.scName, schema.shortcodeSchemas[item.scName])
+      const blk: EditorBlock = { id: target.id, type: item.scName === 'data' ? 'data' : 'shortcode', content: printSc(node) }
+      blocks[idx] = blk
+      astCache[blk.id] = node
+      markChanged(true)
+    } else {
+      const nextContent = item.blockType === 'divider' ? '---' : item.blockType === 'table' ? '| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |' : item.blockType === 'data' ? '{{< data file="example" >}}' : ''
+      blocks[idx] = { id: target.id, type: item.blockType, content: nextContent, lang: item.blockType === 'code' ? '' : undefined }
+      markChanged(true)
+      requestAnimationFrame(() => document.getElementById(`blk-in-${target.id}`)?.focus())
+    }
+  }
+
+  function handleBlockKeydown(b: EditorBlock, idx: number, e: KeyboardEvent) {
+    if (slashState?.blockId === b.id && slashItems.length) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); slashState.index = (slashState.index + 1) % slashItems.length; return }
+      if (e.key === 'ArrowUp') { e.preventDefault(); slashState.index = (slashState.index - 1 + slashItems.length) % slashItems.length; return }
+      if (e.key === 'Enter') { e.preventDefault(); applySlashItem(slashItems[slashState.index]); return }
+      if (e.key === 'Escape') { e.preventDefault(); slashState = null; return }
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey && (b.type === 'text' || b.type === 'h1' || b.type === 'h2' || b.type === 'h3')) {
+      e.preventDefault()
+      insertBlockAfter(idx, { id: blockId(), type: 'text', content: '' })
       return
     }
-    const rect = el.getBoundingClientRect()
-    fmtBar = {
-      x: Math.max(12, Math.min(window.innerWidth - 220, rect.left + 20)),
-      y: Math.max(54, rect.top - 38),
-      blockIdx: i,
-      start: el.selectionStart,
-      end: el.selectionEnd,
+
+    if (e.key === 'Backspace' && b.content === '' && blocks.length > 1) {
+      e.preventDefault()
+      const prevId = blocks[Math.max(0, idx - 1)]?.id
+      removeBlock(idx)
+      requestAnimationFrame(() => document.getElementById(`blk-in-${prevId}`)?.focus())
+    }
+  }
+
+  async function handleBlockPaste(b: EditorBlock, idx: number, e: ClipboardEvent) {
+    const items = e.clipboardData?.items
+    if (items) {
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          e.preventDefault()
+          const file = item.getAsFile()
+          if (file) {
+            const mdImg = await uploadImageAsset(file)
+            if (mdImg) {
+              pushHistory()
+              updateBlock(b.id, { content: b.content ? `${b.content}\n${mdImg}` : mdImg })
+            }
+          }
+          return
+        }
+      }
+    }
+    const text = e.clipboardData?.getData('text/plain') || ''
+    if (/^\s*\{\{[<%][\s\S]*?[%>]\}\}\s*$/.test(text.trim())) {
+      e.preventDefault()
+      const parsed = parseSc(text.trim()).find((n): n is ShortcodeNode => typeof n !== 'string')
+      if (parsed) {
+        pushHistory()
+        const blk: EditorBlock = { id: b.id, type: parsed.name === 'data' ? 'data' : 'shortcode', content: printSc(parsed) }
+        blocks[idx] = blk
+        astCache[blk.id] = parsed
+        markChanged(true)
+      }
+    }
+  }
+
+  function handleBlockSelect(b: EditorBlock, e: Event) {
+    const el = e.currentTarget as HTMLTextAreaElement
+    const start = el.selectionStart
+    const end = el.selectionEnd
+    if (end > start && !isReadOnly && b.type !== 'code' && b.type !== 'html') {
+      const rect = el.getBoundingClientRect()
+      fmtBar = { blockId: b.id, el, start, end, x: Math.max(12, Math.min(rect.left + 20, window.innerWidth - 280)), y: Math.max(52, rect.top - 40) }
+      linkMode = false
+      linkUrl = ''
+    } else if (fmtBar?.blockId === b.id) {
+      fmtBar = null
     }
   }
 
   function wrapSelection(before: string, after = before) {
     if (!fmtBar) return
-    const blk = blocks[fmtBar.blockIdx]
-    const sel = blk.content.slice(fmtBar.start, fmtBar.end)
-    pushUndo()
-    blk.content = blk.content.slice(0, fmtBar.start) + before + sel + after + blk.content.slice(fmtBar.end)
+    const { blockId: bid, el, start, end } = fmtBar
+    const b = blocks.find((x) => x.id === bid)
+    if (!b) return
+    pushHistory()
+    const sel = b.content.slice(start, end)
+    const next = b.content.slice(0, start) + before + sel + after + b.content.slice(end)
+    updateBlock(bid, { content: next })
     fmtBar = null
-    commitBlocks()
+    requestAnimationFrame(() => {
+      el.focus()
+      el.setSelectionRange(start + before.length, end + before.length)
+    })
   }
 
-  async function handlePasteOrDrop(e: ClipboardEvent | DragEvent, i: number) {
-    const files = 'clipboardData' in e ? e.clipboardData?.files : e.dataTransfer?.files
-    const img = files && [...files].find((f) => f.type.startsWith('image/'))
-    if (!img || readOnly) return
+  function applyLinkFormat(e: SubmitEvent) {
     e.preventDefault()
-    const md = await uploadImageAsset(img)
-    if (md) {
-      pushUndo()
-      blocks[i].content = blocks[i].content ? `${blocks[i].content}\n${md}` : md
-      commitBlocks()
-    }
+    if (!linkUrl.trim()) return
+    wrapSelection('[', `](${linkUrl.trim()})`)
+    linkMode = false
+    linkUrl = ''
   }
 
-  function autosize(el: HTMLTextAreaElement) {
-    const fit = () => {
-      el.style.height = 'auto'
-      el.style.height = el.scrollHeight + 'px'
+  async function handleImagePick(e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0]
+    if (!file) return
+    const mdImg = await uploadImageAsset(file)
+    if (mdImg) {
+      insertBlockAfter(blocks.length - 1, { id: blockId(), type: 'text', content: mdImg })
     }
-    fit()
-    return { update: fit }
+    ;(e.currentTarget as HTMLInputElement).value = ''
   }
 
-  function saveNow() {
-    if (readOnly) return
-    saveDraft(path, rawText)
-    dirty = false
-    notify('Saved draft', 'ok')
+  function addProperty() {
+    const k = newPropKey.trim()
+    if (!k) return
+    meta = { ...meta, [k]: newPropVal }
+    newPropKey = ''
+    newPropVal = ''
+    addingProp = false
+    markChanged(true)
+  }
+
+  function removeProperty(key: string) {
+    const copy = { ...meta }
+    delete copy[key]
+    meta = copy
+    markChanged(true)
   }
 
   async function copyFrontmatter() {
     try {
-      await navigator.clipboard.writeText(joinFrontmatter(meta, '', fmFormat).trim())
-      notify('Copied frontmatter', 'ok')
+      const fm = joinFrontmatter(meta, '', fmFormat)
+      await navigator.clipboard.writeText(fm)
+      notify('Copied frontmatter to clipboard', 'ok')
     } catch {
       notify('Clipboard unavailable in this browser frame.', 'warn')
     }
   }
 
-  let wordCount = $derived.by(() => {
-    if (!isMd) return 0
-    const txt = serializeBlocks(blocks).replace(/[#>*_`~-]/g, ' ').trim()
-    return txt ? txt.split(/\s+/).length : 0
-  })
-  let readMins = $derived(Math.max(1, Math.round(wordCount / 220)))
-
-  let dataParsed = $derived(dataFormat ? parseDataFile(rawText, dataFormat) : null)
-  let dataFileRef = (src: string) => {
-    const ast = parseSc(src)[0]
-    if (ast && typeof ast === 'object') {
-      const f = params(ast).file
-      return dataFiles.find((d) => d.name === f || d.path.endsWith(`/${f}`))?.path || (f ? `${schema.dataPath}/${f}.yaml` : null)
-    }
-    return null
+  function resolveDataFileFromBlock(content: string): string | null {
+    const node = parseSc(content).find((n): n is ShortcodeNode => typeof n !== 'string')
+    if (!node) return null
+    const params = scParams(node)
+    const target = params.file || params.src || params.path || Object.values(params)[0]
+    if (!target) return null
+    const dataRoot = schema.dataPath.replace(/\/+$/, '') + '/'
+    return (
+      paths.find((p) => p === target || p === `${dataRoot}${target}`) ||
+      paths.find((p) => p.startsWith(dataRoot) && p.replace(/\.(ya?ml|toml|json)$/i, '').endsWith(`/${target}`)) ||
+      null
+    )
   }
 </script>
 
-<svelte:window
-  onkeydown={(e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault()
-      saveNow()
-    } else if (e.key === 'Escape') {
-      insertAt = null
-      fmtBar = null
-    }
-  }}
-/>
+<svelte:window onkeydown={(e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); persist(false) }
+  else if (isMd && viewMode === 'gui' && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName || '')) {
+    e.preventDefault()
+    if (e.shiftKey) redo(); else undo()
+  } else if (e.key === 'Escape') {
+    slashState = null; blockMenuState = null; fmtBar = null; scPickerOpen = false
+  }
+}} onclick={(e) => {
+  const t = e.target as HTMLElement | null
+  if (!t?.closest('.notion-block-menu')) blockMenuState = null
+  if (!t?.closest('.fmt-bar') && !t?.closest('textarea')) fmtBar = null
+}} />
 
-<div class={mode === 'gui' && isMd ? 'container-narrow' : 'container'}>
+<input bind:this={fileInput} type="file" accept="image/*" style="display: none" onchange={handleImagePick} />
+
+<div class="container-narrow">
   <div class="editor-topbar">
-    <div class="row" style="min-width: 0; flex: 1; flex-wrap: nowrap">
-      <button
-        type="button"
-        class="btn btn-ghost btn-sm"
-        onclick={() => {
-          if (history.length > 1 && document.referrer.startsWith(location.origin)) history.back()
-          else go('pages')
-        }}
-      >
-        <Icon name="back" size={14} />
-        <span>Back</span>
+    <div class="row" style="gap: 6px; min-width: 0; flex: 1; flex-wrap: nowrap">
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => history.back()}>
+        <Ui kind="icon" name="back" size={14} /><span>Back</span>
       </button>
-      <span class="mono small muted editor-path" title={path}>{path}</span>
-      {#if status === 'draft'}
-        <span class="tag tag-warn">Draft</span>
-      {:else if status === 'scheduled'}
-        <span class="tag tag-accent">Scheduled</span>
-      {:else if status === 'published'}
-        <span class="tag tag-ok">Published</span>
-      {/if}
-      {#if readOnly}
-        <span class="tag">Read-only</span>
-      {/if}
+      <span class="editor-path mono small">{path}</span>
+      {#if status}<span class={['tag', status === 'published' ? 'tag-ok' : status === 'scheduled' ? 'tag-warn' : '']}>{status}</span>{/if}
+      {#if isReadOnly}<span class="tag tag-warn">Read-only</span>{/if}
     </div>
 
-    <div class="row">
-      {#if liveUrl}
-        <a class="btn btn-ghost btn-sm" href={liveUrl} target="_blank" rel="noopener">
-          <Icon name="external" size={13} />
-          <span>Open live</span>
-        </a>
+    <div class="row" style="gap: 6px; flex-wrap: nowrap">
+      {#if liveUrl && isSafeUrl(liveUrl)}
+        <a class="btn btn-ghost btn-sm" href={liveUrl} target="_blank" rel="noopener"><Ui kind="icon" name="external" size={13} /><span>Live</span></a>
       {/if}
-      {#if isMd && mode === 'gui'}
-        <button type="button" class="btn btn-ghost btn-sm" onclick={copyFrontmatter}>
-          <Icon name="copy" size={13} />
-          <span>Copy FM</span>
+      {#if isMd}
+        <button type="button" class="btn btn-ghost btn-sm" onclick={copyFrontmatter}><Ui kind="icon" name="copy" size={13} /><span>Copy FM</span></button>
+      {/if}
+      <div class="segmented">
+        {#if isMd}
+          <button type="button" class={['seg-btn', viewMode === 'gui' && 'active']} onclick={() => switchViewMode('gui')}>Page</button>
+        {:else if isData}
+          <button type="button" class={['seg-btn', viewMode === 'gui' && 'active']} onclick={() => switchViewMode('gui')}>Form</button>
+          <button type="button" class={['seg-btn', viewMode === 'tree' && 'active']} onclick={() => switchViewMode('tree')}>Tree</button>
+        {/if}
+        <button type="button" class={['seg-btn', viewMode === 'raw' && 'active']} onclick={() => switchViewMode('raw')}>Raw</button>
+      </div>
+      {#if !isReadOnly}
+        <button type="button" class="btn btn-primary btn-sm" onclick={() => persist(false)}>
+          <Ui kind="icon" name="save" size={13} /><span>{dirty ? 'Save*' : 'Save'}</span>
         </button>
-      {/if}
-      {#if dirty && !readOnly}
-        <button type="button" class="btn btn-primary btn-sm" onclick={saveNow}>
-          <Icon name="save" size={13} />
-          <span>Save draft</span>
-        </button>
-      {/if}
-      {#if hasGui}
-        <div class="segmented">
-          {#if dataFormat && matchedDataSchema?.fields?.length}
-            <button type="button" class="seg-btn" class:active={mode === 'gui' && dataView === 'form'} onclick={() => { dataView = 'form'; switchMode('gui') }}>Form</button>
-            <button type="button" class="seg-btn" class:active={mode === 'gui' && dataView === 'tree'} onclick={() => { dataView = 'tree'; switchMode('gui') }}>Tree</button>
-          {:else}
-            <button type="button" class="seg-btn" class:active={mode === 'gui'} onclick={() => switchMode('gui')}>GUI</button>
-          {/if}
-          <button type="button" class="seg-btn" class:active={mode === 'raw'} onclick={() => switchMode('raw')}>Raw</button>
-        </div>
       {/if}
     </div>
   </div>
 
   {#if loading}
-    <div class="card muted small" style="padding: 40px; text-align: center">Loading file...</div>
+    <div class="card muted small" style="padding: 48px; text-align: center">Loading file...</div>
 
-  {:else if !hasGui || mode === 'raw'}
-    {#if dataParsed?.error}
-      <div class="card" style="border-color: var(--danger); color: var(--danger); margin-bottom: 10px; padding: 10px">
-        {dataParsed.error}
-      </div>
-    {/if}
+  {:else if viewMode === 'raw' || (!isMd && !isData)}
     <div class="editor-raw-wrap">
       <div class="editor-raw-head">
-        <span class="mono">{dataFormat ? dataFormat.toUpperCase() : path.split('.').pop()?.toUpperCase() || 'TEXT'} source</span>
-        <span class="mono tabular">{rawText.split('\n').length} lines</span>
+        <span class="mono">{path}</span>
+        <span class="tabular">{rawSource.split(/\r?\n/).length} lines · {rawSource.length} chars</span>
       </div>
-      <textarea
-        class="textarea textarea-mono editor-raw-area"
-        readonly={readOnly}
-        value={rawText}
-        oninput={(e) => persistText((e.currentTarget as HTMLTextAreaElement).value)}
-      ></textarea>
+      <textarea class="textarea textarea-mono editor-raw-area" readonly={isReadOnly} bind:value={rawSource} oninput={() => markChanged(true)}></textarea>
     </div>
 
-  {:else if dataFormat && dataParsed}
-    <div class="editor-sheet editor-sheet-data">
-      <div class="spread" style="margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border)">
+  {:else if isData && dataFmt}
+    <div class="editor-sheet editor-sheet-data stack" style="gap: 12px">
+      <div class="spread">
         <div class="row" style="gap: 8px">
-          <Icon name="files" size={14} />
-          <strong>{matchedDataSchema?.label || path.split('/').pop()}</strong>
-          <span class="tag mono">{dataFormat.toUpperCase()}</span>
-          {#if matchedDataSchema?.description}
-            <span class="small muted">{matchedDataSchema.description}</span>
+          <h2>{matchedDataSchema?.label || path.split('/').pop()}</h2>
+          <span class="tag mono">{dataFmt.toUpperCase()}</span>
+          {#if matchedDataSchema?.display && matchedDataSchema.display !== 'list'}
+            <span class="tag tag-accent">{NAV_MODE_LABELS[matchedDataSchema.display]}</span>
           {/if}
         </div>
+        {#if matchedDataSchema?.description}<span class="muted small">{matchedDataSchema.description}</span>{/if}
       </div>
+
       {#if dataParsed.error}
-        <div style="color: var(--danger); margin-bottom: 10px">
-          Cannot parse {dataFormat.toUpperCase()}: {dataParsed.error}
-          <button type="button" class="btn btn-sm" style="margin-left: 8px" onclick={() => (mode = 'raw')}>Fix in Raw</button>
-        </div>
-      {:else if dataView === 'form' && matchedDataSchema?.fields?.length && dataParsed.value && typeof dataParsed.value === 'object' && !Array.isArray(dataParsed.value)}
-        {@const formItems = matchedDataSchema.fields.filter((f) => f.key).map((f) => ({ key: f.key, label: f.label || f.key, field: f }))}
-        {#if (matchedDataSchema.display || 'list') === 'list'}
-          <div class="grid-form">
-            {#each formItems as item (item.key)}
-              <Field
-                field={item.field}
-                disabled={readOnly}
-                bind:value={
-                  () => dataParsed!.value[item.key],
-                  (v) => persistText(stringifyDataFile({ ...dataParsed!.value, [item.key]: v }, dataFormat!))
-                }
-              />
-            {/each}
-          </div>
-        {:else}
-          <NavContainer mode={matchedDataSchema.display || 'list'} items={formItems}>
+        <div class="card" style="color: var(--danger); border-color: var(--danger)">{dataParsed.error}</div>
+      {:else if viewMode === 'gui' && matchedDataSchema?.fields?.length && dataParsed.value && typeof dataParsed.value === 'object' && !Array.isArray(dataParsed.value)}
+        {@const fields = matchedDataSchema.fields.filter((f) => f.key)}
+        {@const obj = dataParsed.value as Record<string, any>}
+        {#if dataDisplay !== 'list'}
+          <Ui kind="nav" mode={dataDisplay} items={fields.map((f) => ({ key: f.key, label: f.label || f.key }))} bind:activeKey={dataActiveTab}>
             {#snippet renderItem(item)}
-              {@const f = formItems.find((x) => x.key === item.key)?.field}
+              {@const f = fields.find((x) => x.key === item.key)}
               {#if f}
-                <Field
-                  field={f}
-                  disabled={readOnly}
-                  bind:value={
-                    () => dataParsed!.value[f.key],
-                    (v) => persistText(stringifyDataFile({ ...dataParsed!.value, [f.key]: v }, dataFormat!))
-                  }
-                />
+                <Ui kind="field" field={f} disabled={isReadOnly} bind:value={() => obj[f.key], (v) => { rawSource = stringifyDataFile({ ...obj, [f.key]: v }, dataFmt!); markChanged(true) }} />
               {/if}
             {/snippet}
-          </NavContainer>
+          </Ui>
+        {:else}
+          <div class="grid-form">
+            {#each fields as f (f.key)}
+              <Ui kind="field" field={f} disabled={isReadOnly} bind:value={() => obj[f.key], (v) => { rawSource = stringifyDataFile({ ...obj, [f.key]: v }, dataFmt!); markChanged(true) }} />
+            {/each}
+          </div>
         {/if}
       {:else}
-        <DataTree
-          value={dataParsed.value}
-          {readOnly}
-          displayMode={matchedDataSchema?.display || 'list'}
-          schemaFields={matchedDataSchema?.fields}
-          onchange={(next) => persistText(stringifyDataFile(next, dataFormat!))}
-        />
+        <Ui kind="tree" value={dataParsed.value} readOnly={isReadOnly} displayMode={dataDisplay} schemaFields={matchedDataSchema?.fields} onchange={(next) => { rawSource = stringifyDataFile(next, dataFmt!); markChanged(true) }} />
       {/if}
     </div>
 
   {:else}
-    <!-- Markdown GUI Editor -->
-    <div class="editor-sheet">
-      <input
-        class="title-input"
-        placeholder="Untitled"
-        disabled={readOnly}
-        value={meta.title ?? ''}
-        oninput={(e) => {
-          meta.title = (e.currentTarget as HTMLInputElement).value
-          commitBlocks()
-        }}
-      />
-
-      {#if extraFields.length}
-        <div class="fm-panel">
-          <button type="button" class="fm-head" onclick={() => (fmOpen = !fmOpen)}>
-            <span class="row" style="gap: 6px">
-              <Icon name={fmOpen ? 'chevron-down' : 'layers'} size={13} />
-              <span>Frontmatter</span>
-              <span class="muted mono" style="font-weight: 400">({extraFields.length})</span>
-            </span>
-            <span class="small mono" style="font-weight: 400">{fmFormat.toUpperCase()}</span>
-          </button>
-          {#if fmOpen}
-            <div class="fm-body">
-              <div class="grid-form">
-                {#each extraFields as f (f.key)}
-                  <Field
-                    field={f}
-                    disabled={readOnly}
-                    bind:value={() => meta[f.key], (v) => { meta[f.key] = v; commitBlocks() }}
-                  />
-                {/each}
-              </div>
-            </div>
-          {/if}
+    <!-- Notion-like Zero-Tiptap Markdown Block Editor -->
+    <div class="editor-sheet notion-sheet">
+      {#if !isReadOnly}
+        <div class="notion-page-actions">
+          <button type="button" class="notion-action-btn" onclick={() => { fmExpanded = true; addingProp = true }}><Ui kind="icon" name="plus" size={12} /><span>Add property</span></button>
+          <button type="button" class="notion-action-btn" onclick={() => (scPickerOpen = !scPickerOpen)}><Ui kind="icon" name="braces" size={12} /><span>Insert shortcode</span></button>
+          <button type="button" class="notion-action-btn" onclick={() => insertBlockAfter(blocks.length - 1, { id: blockId(), type: 'text', content: '' })}><Ui kind="icon" name="plus" size={12} /><span>Add block</span></button>
+          <button type="button" class="notion-action-btn" onclick={() => fileInput?.click()}><Ui kind="icon" name="upload" size={12} /><span>Upload image</span></button>
         </div>
       {/if}
 
+      <input class="title-input notion-title" readonly={isReadOnly} placeholder="Untitled page" value={meta.title ?? ''} oninput={(e) => { meta = { ...meta, title: (e.currentTarget as HTMLInputElement).value }; markChanged(true) }} />
+
+      <!-- Frontmatter Properties with full display mode support -->
+      <div class="notion-props">
+        <div class="notion-props-head">
+          <button type="button" class="notion-props-toggle" onclick={() => (fmExpanded = !fmExpanded)}>
+            <span>{fmExpanded ? '▾' : '▸'} Properties ({allFmFields.length})</span>
+          </button>
+          <div class="row" style="gap: 4px; flex-wrap: nowrap">
+            <select class="notion-fmt-select" aria-label="Frontmatter display mode" value={fmDisplay} onchange={(e) => (fmDisplayOverride = (e.currentTarget as HTMLSelectElement).value as NavDisplayMode)}>
+              {#each NAV_MODES as m (m)}<option value={m}>{NAV_MODE_LABELS[m]}</option>{/each}
+            </select>
+            <select class="notion-fmt-select mono" aria-label="Frontmatter format" disabled={isReadOnly} value={fmFormat} onchange={(e) => { fmFormat = (e.currentTarget as HTMLSelectElement).value as FrontmatterFormat; markChanged(true) }}>
+              <option value="yaml">YAML</option>
+              <option value="toml">TOML</option>
+              <option value="json">JSON</option>
+            </select>
+          </div>
+        </div>
+
+        {#if fmExpanded}
+          {#if fmDisplay !== 'list' && fmNavItems.length}
+            <div style="padding: 8px 0 4px">
+              <Ui kind="nav" mode={fmDisplay} items={fmNavItems} bind:activeKey={fmActiveTab}>
+                {#snippet renderItem(item)}
+                  {@const f = allFmFields.find((x) => x.key === item.key)}
+                  {#if f}
+                    <Ui kind="field" field={f} disabled={isReadOnly} idPrefix="fm-" bind:value={() => meta[f.key], (v) => { meta = { ...meta, [f.key]: v }; markChanged(true) }} />
+                  {/if}
+                {/snippet}
+              </Ui>
+            </div>
+          {:else}
+            <div class="notion-props-list">
+              {#each allFmFields as f (f.key)}
+                {@const isSchemaKey = fmSchemaFields.some((sf) => sf.key === f.key)}
+                <div class="notion-prop-row">
+                  <div class="notion-prop-key">
+                    <span class="notion-prop-name" title={f.key}>{f.label || f.key}</span>
+                    {#if !isReadOnly && !isSchemaKey}
+                      <button type="button" class="notion-prop-del" title={`Remove ${f.key}`} onclick={() => removeProperty(f.key)}>×</button>
+                    {/if}
+                  </div>
+                  <div class="notion-prop-val">
+                    <Ui kind="field" field={f} disabled={isReadOnly} idPrefix="fm-" bind:value={() => meta[f.key], (v) => { meta = { ...meta, [f.key]: v }; markChanged(true) }} />
+                  </div>
+                </div>
+              {/each}
+              {#if !allFmFields.length && !addingProp}
+                <div class="notion-props-empty muted small">
+                  No extra properties yet.
+                  {#if !isReadOnly}<button type="button" class="notion-inline-link" onclick={() => (addingProp = true)}>Add one</button>{/if}
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          {#if addingProp && !isReadOnly}
+            <div class="notion-prop-add-row">
+              <input class="input input-sm mono" style="max-width: 140px" placeholder="key" bind:value={newPropKey} />
+              <input class="input input-sm" style="flex: 1; min-width: 140px" placeholder="value" bind:value={newPropVal} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addProperty() } }} />
+              <button type="button" class="btn btn-primary btn-sm" disabled={!newPropKey.trim()} onclick={addProperty}>Add</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick={() => (addingProp = false)}>Cancel</button>
+            </div>
+          {:else if !isReadOnly}
+            <button type="button" class="notion-add-prop-btn" onclick={() => (addingProp = true)}><Ui kind="icon" name="plus" size={12} /><span>Add a property</span></button>
+          {/if}
+        {/if}
+      </div>
+
+      <div class="notion-divider"></div>
+
+      {#if scPickerOpen && !isReadOnly}
+        <div class="card sc-picker-popover stack" style="gap: 8px">
+          <div class="spread">
+            <span class="small" style="font-weight: 600">Insert Hugo shortcode</span>
+            <button type="button" class="btn btn-ghost btn-sm btn-icon" onclick={() => (scPickerOpen = false)}><Ui kind="icon" name="x" size={13} /></button>
+          </div>
+          <input class="input input-sm" placeholder="Filter shortcodes..." bind:value={scPickerQuery} />
+          <div class="insert-grid">
+            <button type="button" class="btn btn-sm" style="justify-content: flex-start" onclick={() => insertShortcodeBlock('data')}>
+              <Ui kind="icon" name="braces" size={12} /><span class="mono">data</span>
+            </button>
+            {#each filteredScNames as n (n)}
+              <button type="button" class="btn btn-sm" style="justify-content: flex-start" onclick={() => insertShortcodeBlock(n)}>
+                <Ui kind="icon" name="code" size={12} /><span class="mono truncate">{n}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      <!-- Block Array Canvas -->
       <div class="stack" style="gap: 6px">
-        {#each blocks as blk, i (blk.id)}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
+        {#each blocks as b, idx (b.id)}
           <div
-            class="block-row"
-            class:drag-over={overIdx === i && dragIdx !== i}
-            class:is-heading={blk.type === 'h1' || blk.type === 'h2' || blk.type === 'h3'}
-            draggable={!readOnly}
-            ondragstart={() => (dragIdx = i)}
-            ondragover={(e) => { e.preventDefault(); overIdx = i }}
-            ondragleave={() => (overIdx = null)}
-            ondrop={(e) => {
-              if (e.dataTransfer?.files?.length) {
-                handlePasteOrDrop(e, i)
-              } else if (dragIdx !== null && dragIdx !== i) {
-                e.preventDefault()
-                pushUndo()
-                const next = [...blocks]
-                const [moved] = next.splice(dragIdx, 1)
-                next.splice(i, 0, moved)
-                blocks = next
-                commitBlocks()
-              }
-              dragIdx = null
-              overIdx = null
+            class={['block-row', dragOverIdx === idx && 'drag-over', (b.type === 'h1' || b.type === 'h2' || b.type === 'h3') && 'is-heading']}
+            draggable={!isReadOnly}
+            role="listitem"
+            ondragstart={(e) => {
+              if ((e.target as HTMLElement)?.closest('input, textarea, select')) { e.preventDefault(); return }
+              dragIdx = idx
+              e.dataTransfer?.setData('text/plain', String(idx))
             }}
+            ondragover={(e) => { if (dragIdx !== null && dragIdx !== idx) { e.preventDefault(); dragOverIdx = idx } }}
+            ondragleave={() => { if (dragOverIdx === idx) dragOverIdx = null }}
+            ondrop={(e) => {
+              e.preventDefault()
+              if (dragIdx !== null && dragIdx !== idx) moveBlock(dragIdx, idx)
+              dragIdx = null; dragOverIdx = null
+            }}
+            ondragend={() => { dragIdx = null; dragOverIdx = null }}
           >
-            {#if !readOnly}
+            {#if !isReadOnly}
               <div class="block-handle">
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-sm btn-icon"
-                  title="Insert block below"
-                  aria-label="Insert block below"
-                  onclick={() => { insertAt = insertAt === i ? null : i; insertQuery = '' }}
-                >
-                  <Icon name="plus" size={12} />
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-sm btn-icon"
-                  title="Move up"
-                  aria-label="Move block up"
-                  disabled={i === 0}
-                  onclick={() => moveBlock(i, -1)}
-                >
-                  <Icon name="arrow-up" size={12} />
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-sm btn-icon"
-                  title="Move down"
-                  aria-label="Move block down"
-                  disabled={i === blocks.length - 1}
-                  onclick={() => moveBlock(i, 1)}
-                >
-                  <Icon name="arrow-down" size={12} />
-                </button>
+                <button type="button" class="notion-gutter-btn" title="Insert block below" onclick={() => insertBlockAfter(idx, { id: blockId(), type: 'text', content: '' })}>+</button>
+                <button type="button" class="notion-gutter-btn" title="Block menu" onclick={(e) => {
+                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+                  blockMenuState = { blockId: b.id, x: Math.min(r.left, window.innerWidth - 200), y: Math.min(r.bottom + 4, window.innerHeight - 280) }
+                }}>⋮⋮</button>
               </div>
             {/if}
 
             <div class="block-content">
-              {#if blk.type === 'divider'}
-                <hr style="border: 0; border-top: 1px solid var(--border); margin: 12px 0" />
-              {:else if blk.type === 'data'}
-                {@const target = dataFileRef(blk.content)}
-                <div class="sc-card spread">
-                  <span class="mono small">{blk.content.trim()}</span>
-                  {#if target}
-                    <button type="button" class="btn btn-sm" onclick={() => go(`edit/${encodeURIComponent(target)}`)}>
-                      Edit data file →
-                    </button>
-                  {/if}
-                </div>
-              {:else if blk.type === 'shortcode' && scAsts[blk.id]}
-                <ShortcodeNodeView
-                  node={scAsts[blk.id]!}
-                  schemas={schema.shortcodeSchemas}
-                  {readOnly}
-                  onMutate={() => {
-                    blocks[i].content = printSc(scAsts[blk.id]!)
-                    commitBlocks()
-                  }}
-                  onMove={(dir) => moveBlock(i, dir)}
-                  onDuplicate={() => duplicateBlock(i)}
-                  onRemove={() => deleteBlock(i)}
-                />
-              {:else if blk.type === 'code'}
+              {#if b.type === 'divider'}
+                <div style="padding: 10px 0"><hr style="border: 0; border-top: 1px solid var(--border); margin: 0" /></div>
+
+              {:else if b.type === 'code'}
                 <div class="block-code-wrap">
                   <div class="block-code-bar">
-                    <input
-                      class="block-code-lang"
-                      placeholder="language (e.g. ts)"
-                      disabled={readOnly}
-                      value={blk.lang || ''}
-                      oninput={(e) => { blk.lang = (e.currentTarget as HTMLInputElement).value; commitBlocks() }}
-                    />
-                    <span class="mono small muted" style="font-size: 10.5px">CODE</span>
+                    <input class="block-code-lang" readonly={isReadOnly} placeholder="language" value={b.lang || ''} oninput={(e) => updateBlock(b.id, { lang: (e.currentTarget as HTMLInputElement).value })} />
+                    <span class="small muted mono">CODE</span>
                   </div>
-                  <textarea
-                    use:autosize
-                    rows="2"
-                    class="block-input block-code"
-                    readonly={readOnly}
-                    placeholder="Write code..."
-                    value={blk.content}
-                    oninput={(e) => handleBlockInput(i, e.currentTarget as HTMLTextAreaElement)}
-                    onmouseup={(e) => handleSelectText(i, e)}
-                    onkeyup={(e) => handleSelectText(i, e)}
-                    onpaste={(e) => handlePasteOrDrop(e, i)}
-                    onkeydown={(e) => {
-                      if (e.key === 'Backspace' && !blk.content && blocks.length > 1) {
-                        e.preventDefault()
-                        deleteBlock(i)
-                      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-                        e.preventDefault()
-                        if (e.shiftKey) redo()
-                        else undo()
-                      }
-                    }}
-                  ></textarea>
+                  <textarea id={`blk-in-${b.id}`} class="block-input block-code" readonly={isReadOnly} rows={Math.max(2, b.content.split('\n').length)} value={b.content} onfocus={() => (focusedBlockId = b.id)} oninput={(e) => handleBlockInput(b, idx, e)} onkeydown={(e) => handleBlockKeydown(b, idx, e)}></textarea>
                 </div>
+
+              {:else if b.type === 'table'}
+                <div class="block-code-wrap">
+                  <div class="block-code-bar">
+                    <span class="small muted mono">TABLE</span>
+                    {#if !isReadOnly}
+                      <button type="button" class="btn btn-ghost btn-sm" style="height: 22px; min-height: 22px" onclick={() => {
+                        const cols = Math.max(1, (b.content.split('\n')[0] || '| |').split('|').filter((s) => s.trim() !== '').length)
+                        updateBlock(b.id, { content: `${b.content}\n| ${Array(cols).fill('cell').join(' | ')} |` })
+                      }}>+ Row</button>
+                    {/if}
+                  </div>
+                  <textarea id={`blk-in-${b.id}`} class="block-input block-code" readonly={isReadOnly} rows={Math.max(3, b.content.split('\n').length)} value={b.content} onfocus={() => (focusedBlockId = b.id)} oninput={(e) => handleBlockInput(b, idx, e)}></textarea>
+                </div>
+
+              {:else if b.type === 'html'}
+                <div class="block-code-wrap">
+                  <div class="block-code-bar"><span class="small muted mono">RAW HTML</span></div>
+                  <textarea id={`blk-in-${b.id}`} class="block-input block-code" readonly={isReadOnly} rows={Math.max(2, b.content.split('\n').length)} value={b.content} onfocus={() => (focusedBlockId = b.id)} oninput={(e) => handleBlockInput(b, idx, e)}></textarea>
+                </div>
+
+              {:else if b.type === 'shortcode'}
+                {@const ast = getOrParseAst(b)}
+                {#if ast}
+                  <Ui
+                    kind="shortcode"
+                    node={ast}
+                    schemas={schema.shortcodeSchemas}
+                    readOnly={isReadOnly}
+                    onMutate={() => syncShortcodeBlock(b.id)}
+                    onMove={(dir) => moveBlock(idx, idx + dir)}
+                    onDuplicate={() => duplicateBlock(idx)}
+                    onRemove={() => removeBlock(idx)}
+                  />
+                {:else}
+                  <div class="sc-card">
+                    <div class="spread" style="margin-bottom: 4px"><span class="tag tag-warn">Invalid shortcode</span></div>
+                    <textarea class="textarea textarea-mono" readonly={isReadOnly} value={b.content} oninput={(e) => { astCache = { ...astCache }; delete astCache[b.id]; updateBlock(b.id, { content: (e.currentTarget as HTMLTextAreaElement).value }) }}></textarea>
+                  </div>
+                {/if}
+
+              {:else if b.type === 'data'}
+                {@const targetFile = resolveDataFileFromBlock(b.content)}
+                <div class="sc-card spread" style="gap: 8px">
+                  <div class="row" style="gap: 8px; min-width: 0; flex: 1">
+                    <span class="tag tag-accent mono">DATA</span>
+                    <input class="input input-sm mono" style="flex: 1" readonly={isReadOnly} value={b.content} oninput={(e) => updateBlock(b.id, { content: (e.currentTarget as HTMLInputElement).value })} />
+                  </div>
+                  <div class="row" style="gap: 4px; flex-wrap: nowrap">
+                    {#if targetFile}
+                      <button type="button" class="btn btn-sm" onclick={() => go(`edit/${encodeURIComponent(targetFile)}`)}>Edit data file →</button>
+                    {/if}
+                    {#if !isReadOnly}
+                      <button type="button" class="btn btn-ghost btn-sm btn-icon" style="color: var(--danger)" onclick={() => removeBlock(idx)}><Ui kind="icon" name="trash" size={13} /></button>
+                    {/if}
+                  </div>
+                </div>
+
               {:else}
-                {#if blk.type === 'table' || blk.type === 'html' || blk.type === 'ul' || blk.type === 'ol'}
-                  <span class="block-type-pill">{BLOCK_LABELS[blk.type]}</span>
+                {#if b.type === 'ul' || b.type === 'ol' || b.type === 'quote'}
+                  <span class="block-type-pill">{b.type === 'ul' ? 'bullet list' : b.type === 'ol' ? 'numbered list' : 'quote'}</span>
                 {/if}
                 <textarea
-                  use:autosize
-                  rows="1"
-                  class="block-input"
-                  class:block-h1={blk.type === 'h1'}
-                  class:block-h2={blk.type === 'h2'}
-                  class:block-h3={blk.type === 'h3'}
-                  class:block-quote={blk.type === 'quote'}
-                  class:block-code-standalone={blk.type === 'table' || blk.type === 'html'}
-                  readonly={readOnly}
-                  placeholder={i === 0 ? "Type '/' for blocks, paste an image, or write..." : 'Write...'}
-                  value={blk.content}
-                  oninput={(e) => handleBlockInput(i, e.currentTarget as HTMLTextAreaElement)}
-                  onmouseup={(e) => handleSelectText(i, e)}
-                  onkeyup={(e) => handleSelectText(i, e)}
-                  onpaste={(e) => handlePasteOrDrop(e, i)}
-                  onkeydown={(e) => {
-                    if (e.key === 'Backspace' && !blk.content && blocks.length > 1) {
-                      e.preventDefault()
-                      deleteBlock(i)
-                    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-                      e.preventDefault()
-                      if (e.shiftKey) redo()
-                      else undo()
-                    }
-                  }}
+                  id={`blk-in-${b.id}`}
+                  class={['block-input', b.type === 'h1' && 'block-h1', b.type === 'h2' && 'block-h2', b.type === 'h3' && 'block-h3', b.type === 'quote' && 'block-quote']}
+                  readonly={isReadOnly}
+                  rows={Math.max(1, b.content.split('\n').length)}
+                  placeholder={b.type === 'text' ? "Type '/' for commands, or write Markdown..." : `Write ${b.type}...`}
+                  value={b.content}
+                  onfocus={() => (focusedBlockId = b.id)}
+                  oninput={(e) => handleBlockInput(b, idx, e)}
+                  onkeydown={(e) => handleBlockKeydown(b, idx, e)}
+                  onpaste={(e) => handleBlockPaste(b, idx, e)}
+                  onselect={(e) => handleBlockSelect(b, e)}
                 ></textarea>
               {/if}
             </div>
-
-            {#if !readOnly && blk.type !== 'shortcode'}
-              <div class="block-handle">
-                <button type="button" class="btn btn-ghost btn-sm btn-icon" title="Duplicate block" aria-label="Duplicate block" onclick={() => duplicateBlock(i)}>
-                  <Icon name="copy" size={12} />
-                </button>
-                <button type="button" class="btn btn-ghost btn-sm btn-icon" style="color: var(--danger)" title="Delete block" aria-label="Delete block" onclick={() => deleteBlock(i)}>
-                  <Icon name="trash" size={12} />
-                </button>
-              </div>
-            {/if}
           </div>
-
-          {#if insertAt === i}
-            <div class="insert-menu">
-              <div class="row" style="margin-bottom: 8px; flex-wrap: nowrap">
-                <input class="input input-sm" placeholder="Filter blocks..." bind:value={insertQuery} />
-                <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="Close block menu" onclick={() => (insertAt = null)}>
-                  <Icon name="x" size={13} />
-                </button>
-              </div>
-              <div class="insert-section-label">Blocks</div>
-              <div class="insert-grid">
-                {#each Object.entries(BLOCK_LABELS) as [type, lbl] (type)}
-                  {#if type !== 'shortcode' && type !== 'data' && (!insertQuery || lbl.toLowerCase().includes(insertQuery.toLowerCase()))}
-                    <button type="button" class="btn btn-sm" style="justify-content: flex-start" onclick={() => insertBlock(i, type as BlockType)}>{lbl}</button>
-                  {/if}
-                {/each}
-              </div>
-              {#if Object.keys(schema.shortcodeSchemas).some((s) => !insertQuery || s.toLowerCase().includes(insertQuery.toLowerCase()))}
-                <div class="insert-section-label">Shortcodes</div>
-                <div class="insert-grid">
-                  {#each Object.keys(schema.shortcodeSchemas) as scName (scName)}
-                    {#if !insertQuery || scName.toLowerCase().includes(insertQuery.toLowerCase())}
-                      <button type="button" class="btn btn-sm mono" style="justify-content: flex-start" onclick={() => insertBlock(i, 'shortcode', scName)}>{scName}</button>
-                    {/if}
-                  {/each}
-                </div>
-              {/if}
-              {#if dataFiles.some((d) => !insertQuery || d.name.toLowerCase().includes(insertQuery.toLowerCase()))}
-                <div class="insert-section-label">Data files</div>
-                <div class="insert-grid">
-                  {#each dataFiles as df (df.path)}
-                    {#if !insertQuery || df.name.toLowerCase().includes(insertQuery.toLowerCase())}
-                      <button type="button" class="btn btn-sm mono" style="justify-content: flex-start" onclick={() => insertBlock(i, 'data', df.name)}>{df.name}</button>
-                    {/if}
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/if}
         {/each}
       </div>
-
-      {#if !readOnly}
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm muted"
-          style="margin-top: 16px"
-          onclick={() => insertBlock(blocks.length - 1, 'text')}
-        >
-          <Icon name="plus" size={13} />
-          <span>Add block</span>
-        </button>
-      {/if}
     </div>
 
-    <!-- Bottom Bar -->
     <div class="editor-footer">
       <div class="row" style="gap: 4px">
-        <button type="button" class="btn btn-ghost btn-sm" disabled={!undoStack.length} onclick={undo}>
-          <Icon name="undo" size={13} />
-          <span>Undo</span>
-        </button>
-        <button type="button" class="btn btn-ghost btn-sm" disabled={!redoStack.length} onclick={redo}>
-          <Icon name="redo" size={13} />
-          <span>Redo</span>
-        </button>
-        {#if !readOnly}
-          <button type="button" class="btn btn-ghost btn-sm" onclick={() => insertBlock(blocks.length - 1, 'text')}>
-            <Icon name="plus" size={13} />
-            <span>Block</span>
-          </button>
-        {/if}
+        <button type="button" class="btn btn-ghost btn-sm" disabled={!past.length || isReadOnly} onclick={undo}><Ui kind="icon" name="undo" size={13} /><span>Undo</span></button>
+        <button type="button" class="btn btn-ghost btn-sm" disabled={!future.length || isReadOnly} onclick={redo}><Ui kind="icon" name="redo" size={13} /><span>Redo</span></button>
+        <button type="button" class="btn btn-ghost btn-sm" disabled={isReadOnly} onclick={() => insertBlockAfter(blocks.length - 1, { id: blockId(), type: 'text', content: '' })}><Ui kind="icon" name="plus" size={13} /><span>Block</span></button>
+        <button type="button" class="btn btn-ghost btn-sm" disabled={isReadOnly} onclick={() => (scPickerOpen = !scPickerOpen)}><Ui kind="icon" name="braces" size={13} /><span>Shortcode</span></button>
       </div>
-      <div class="row mono small tabular" style="gap: 8px">
+      <div class="row small tabular" style="gap: 8px">
+        <span>{blocks.length} blocks</span>
+        <span class="meta-sep">·</span>
         <span>{wordCount} words</span>
-        <span>·</span>
+        <span class="meta-sep">·</span>
         <span>{readMins} min read</span>
       </div>
     </div>
   {/if}
 </div>
 
+<!-- Inline Selection Formatting Bar -->
 {#if fmtBar}
-  <div class="fmt-bar" style="left: {fmtBar.x}px; top: {fmtBar.y}px">
-    <button type="button" class="btn btn-ghost btn-sm" title="Bold" onmousedown={(e) => e.preventDefault()} onclick={() => wrapSelection('**')}><strong>B</strong></button>
-    <button type="button" class="btn btn-ghost btn-sm" title="Italic" onmousedown={(e) => e.preventDefault()} onclick={() => wrapSelection('*')}><em>I</em></button>
-    <button type="button" class="btn btn-ghost btn-sm mono" title="Inline code" onmousedown={(e) => e.preventDefault()} onclick={() => wrapSelection('`')}>{'<>'}</button>
-    <button type="button" class="btn btn-ghost btn-sm" title="Insert link" onmousedown={(e) => e.preventDefault()} onclick={() => wrapSelection('[', '](https://)')}>Link</button>
+  <div class="fmt-bar notion-bubble" style={`left:${fmtBar.x}px;top:${fmtBar.y}px`}>
+    {#if linkMode}
+      <form class="row" style="gap: 4px; flex-wrap: nowrap" onsubmit={applyLinkFormat}>
+        <input class="notion-bubble-input" placeholder="https://..." bind:value={linkUrl} />
+        <button type="submit" class="btn btn-ghost btn-sm">Apply</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick={() => (linkMode = false)}>×</button>
+      </form>
+    {:else}
+      <button type="button" class="btn btn-ghost btn-sm" title="Bold" onclick={() => wrapSelection('**')}><strong>B</strong></button>
+      <button type="button" class="btn btn-ghost btn-sm" title="Italic" onclick={() => wrapSelection('*')}><em>I</em></button>
+      <button type="button" class="btn btn-ghost btn-sm" title="Strikethrough" onclick={() => wrapSelection('~~')}><s>S</s></button>
+      <button type="button" class="btn btn-ghost btn-sm mono" title="Inline code" onclick={() => wrapSelection('`')}>` `</button>
+      <span class="notion-bubble-sep"></span>
+      <button type="button" class="btn btn-ghost btn-sm" title="Link" onclick={() => (linkMode = true)}>Link</button>
+    {/if}
   </div>
+{/if}
+
+<!-- Slash Command Menu -->
+{#if slashState && slashItems.length}
+  <div class="notion-slash-menu" style={`left:${slashState.x}px;top:${slashState.y}px`}>
+    <div class="notion-slash-scroll">
+      {#each slashItems as item, i (item.id)}
+        <button type="button" class={['notion-slash-item', i === slashState.index && 'active']} onclick={() => applySlashItem(item)}>
+          <div class="notion-slash-item-main">
+            <strong>{item.label}</strong>
+            <span class="muted">{item.desc}</span>
+          </div>
+          <span class="notion-slash-hint mono muted">{item.hint}</span>
+        </button>
+      {/each}
+    </div>
+  </div>
+{/if}
+
+<!-- Block Actions Menu -->
+{#if blockMenuState}
+  {@const mIdx = blocks.findIndex((b) => b.id === blockMenuState!.blockId)}
+  {#if mIdx >= 0}
+    <div class="notion-block-menu" style={`left:${blockMenuState.x}px;top:${blockMenuState.y}px`}>
+      <button type="button" class="notion-menu-item" disabled={mIdx === 0} onclick={() => { moveBlock(mIdx, mIdx - 1); blockMenuState = null }}>Move up</button>
+      <button type="button" class="notion-menu-item" disabled={mIdx === blocks.length - 1} onclick={() => { moveBlock(mIdx, mIdx + 1); blockMenuState = null }}>Move down</button>
+      <button type="button" class="notion-menu-item" onclick={() => { duplicateBlock(mIdx); blockMenuState = null }}>Duplicate</button>
+      <div class="notion-menu-sep"></div>
+      {#each ['text', 'h1', 'h2', 'h3', 'ul', 'ol', 'quote', 'code'] as BlockType[] as bt (bt)}
+        <button type="button" class="notion-menu-item" onclick={() => { pushHistory(); updateBlock(blockMenuState!.blockId, { type: bt }); blockMenuState = null }}>Turn into {bt}</button>
+      {/each}
+      <div class="notion-menu-sep"></div>
+      <button type="button" class="notion-menu-item danger" onclick={() => { removeBlock(mIdx); blockMenuState = null }}>Delete block</button>
+    </div>
+  {/if}
 {/if}

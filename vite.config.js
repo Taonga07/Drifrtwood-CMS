@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { defineConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import tailwindcss from '@tailwindcss/vite'
@@ -8,6 +9,7 @@ export default defineConfig({
   server: {
     port: 3000,
     host: '0.0.0.0',
+    allowedHosts: true,
   },
   build: {
     outDir: 'dist',
@@ -16,6 +18,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      $lib: path.resolve('./src/lib'),
       buffer: 'buffer/',
     },
   },
