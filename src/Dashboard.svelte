@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Modal } from 'flowbite-svelte'
   import Icon from './Icon.svelte'
   import Widget from './Widget.svelte'
   import { diffLines } from './frontmatter'
@@ -239,24 +240,18 @@
   </div>
 </div>
 
-{#if diffPath}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-  <div class="backdrop" onclick={() => (diffPath = null)}>
-    <div class="modal modal-lg" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => e.stopPropagation()}>
-      <div class="spread" style="margin-bottom: 12px">
-        <strong class="mono">{diffPath}</strong>
-        <button type="button" class="btn btn-sm" onclick={() => (diffPath = null)}>
-          <Icon name="x" size={13} />
-          <span>Close</span>
-        </button>
+<Modal
+  open={!!diffPath}
+  size="lg"
+  outsideclose
+  title={diffPath || ''}
+  onclose={() => (diffPath = null)}
+>
+  <div class="diff-box" style="max-height: 60vh; overflow-y: auto">
+    {#each diffRows as row, i (i)}
+      <div class="diff-line" class:diff-add={row.type === 'add'} class:diff-del={row.type === 'del'}>
+        {row.type === 'add' ? '+ ' : row.type === 'del' ? '- ' : '  '}{row.text}
       </div>
-      <div class="diff-box" style="max-height: 60vh; overflow-y: auto">
-        {#each diffRows as row, i (i)}
-          <div class="diff-line" class:diff-add={row.type === 'add'} class:diff-del={row.type === 'del'}>
-            {row.type === 'add' ? '+ ' : row.type === 'del' ? '- ' : '  '}{row.text}
-          </div>
-        {/each}
-      </div>
-    </div>
+    {/each}
   </div>
-{/if}
+</Modal>

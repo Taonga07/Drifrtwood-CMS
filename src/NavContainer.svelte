@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { Accordion, AccordionItem, Badge, Button, ButtonGroup, TabItem, Tabs } from 'flowbite-svelte'
   import Icon from './Icon.svelte'
   import type { NavDisplayMode } from './types'
 
@@ -24,7 +25,6 @@
     items.some((i) => i.key === activeKey) ? activeKey : (items[0]?.key ?? ''),
   )
   let currentIdx = $derived(Math.max(0, items.findIndex((i) => i.key === currentKey)))
-  let openKeys = $state<Record<string, boolean>>({})
 
   function goToSlide(idx: number) {
     if (!items.length) return
@@ -48,67 +48,47 @@
 {#if !items.length}
   <div class="muted small">Empty</div>
 {:else if mode === 'list'}
-  <div class="stack">
+  <div class="flex flex-col gap-2.5">
     {#each items as item, i (item.key)}
       <div>{@render renderItem(item, i)}</div>
     {/each}
   </div>
 {:else if mode === 'collapse'}
-  <div class="stack" style="gap: 8px">
+  <Accordion multiple class="divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white dark:divide-gray-700 dark:border-gray-700 dark:bg-gray-800">
     {#each items as item, i (item.key)}
-      {@const isOpen = openKeys[item.key] ?? i === 0}
-      <div class="collapse-item">
-        <button
-          type="button"
-          class="collapse-head"
-          style="width: 100%; border: 0; text-align: left"
-          onclick={() => (openKeys[item.key] = !isOpen)}
-        >
-          <span>{isOpen ? '▾' : '▸'} {item.label}</span>
-        </button>
-        {#if isOpen}
-          <div class="collapse-body">{@render renderItem(item, i)}</div>
-        {/if}
-      </div>
+      <AccordionItem open={i === 0} headerClass="px-3 py-2 text-xs font-semibold" contentClass="p-3">
+        {#snippet header()}<span>{item.label}</span>{/snippet}
+        {@render renderItem(item, i)}
+      </AccordionItem>
     {/each}
-  </div>
+  </Accordion>
 {:else if mode === 'tabs'}
-  <div>
-    <div class="tabs" role="tablist">
-      {#each items as item (item.key)}
-        <button
-          type="button"
-          role="tab"
-          class="tab-btn"
-          class:active={item.key === currentKey}
-          onclick={() => (activeKey = item.key)}
-        >
-          {item.label}
-        </button>
-      {/each}
-    </div>
-    {@render renderItem(items[currentIdx], currentIdx)}
-  </div>
+  <Tabs tabStyle="underline" contentClass="pt-3" ulClass="flex flex-wrap -mb-px border-b border-gray-200 dark:border-gray-700">
+    {#each items as item, i (item.key)}
+      <TabItem open={item.key === currentKey} title={item.label} onclick={() => (activeKey = item.key)}>
+        {@render renderItem(item, i)}
+      </TabItem>
+    {/each}
+  </Tabs>
 {:else if mode === 'steps'}
   <div>
     <div class="steps-bar">
       {#each items as item, i (item.key)}
-        <button
-          type="button"
-          class="step-btn"
-          class:active={item.key === currentKey}
+        <Button
+          size="xs"
+          color={item.key === currentKey ? 'primary' : 'alternative'}
           onclick={() => (activeKey = item.key)}
         >
-          <span class="mono">{i + 1}</span>
+          <span class="mono mr-1">{i + 1}</span>
           <span>{item.label}</span>
-        </button>
+        </Button>
       {/each}
     </div>
     {@render renderItem(items[currentIdx], currentIdx)}
   </div>
 {:else if mode === 'menu'}
-  <div style="display: grid; grid-template-columns: minmax(120px, 160px) 1fr; gap: 12px">
-    <div style="display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--border); padding-right: 8px">
+  <div class="grid gap-3" style="grid-template-columns: minmax(120px, 160px) 1fr">
+    <div class="flex flex-col gap-0.5 border-r border-gray-200 pr-2 dark:border-gray-700">
       {#each items as item (item.key)}
         <button
           type="button"
@@ -124,19 +104,18 @@
   </div>
 {:else if mode === 'segmented'}
   <div>
-    <div style="margin-bottom: 10px">
-      <div class="segmented">
+    <div class="mb-2.5">
+      <ButtonGroup>
         {#each items as item (item.key)}
-          <button
-            type="button"
-            class="seg-btn"
-            class:active={item.key === currentKey}
+          <Button
+            size="xs"
+            color={item.key === currentKey ? 'primary' : 'alternative'}
             onclick={() => (activeKey = item.key)}
           >
             {item.label}
-          </button>
+          </Button>
         {/each}
-      </div>
+      </ButtonGroup>
     </div>
     {@render renderItem(items[currentIdx], currentIdx)}
   </div>
@@ -149,28 +128,30 @@
     onkeydown={handleCarouselKey}
   >
     <div class="carousel-head">
-      <button
-        type="button"
-        class="btn btn-sm btn-icon"
+      <Button
+        size="xs"
+        color="alternative"
+        class="!p-1.5"
         aria-label="Previous slide"
         disabled={items.length <= 1}
         onclick={() => goToSlide(currentIdx - 1)}
       >
         <Icon name="chevron-left" size={14} />
-      </button>
+      </Button>
       <div class="carousel-meta">
         <span class="carousel-title">{items[currentIdx].label}</span>
-        <span class="count tabular">{currentIdx + 1} / {items.length}</span>
+        <Badge color="gray" class="tabular mono">{currentIdx + 1} / {items.length}</Badge>
       </div>
-      <button
-        type="button"
-        class="btn btn-sm btn-icon"
+      <Button
+        size="xs"
+        color="alternative"
+        class="!p-1.5"
         aria-label="Next slide"
         disabled={items.length <= 1}
         onclick={() => goToSlide(currentIdx + 1)}
       >
         <Icon name="chevron-right" size={14} />
-      </button>
+      </Button>
     </div>
     <div class="carousel-body" role="group" aria-roledescription="slide" aria-label={`Slide ${currentIdx + 1} of ${items.length}`}>
       {@render renderItem(items[currentIdx], currentIdx)}

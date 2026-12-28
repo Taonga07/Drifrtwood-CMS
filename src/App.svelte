@@ -1,4 +1,16 @@
 <script lang="ts">
+  import {
+    Badge,
+    Button,
+    Dropdown,
+    DropdownDivider,
+    DropdownHeader,
+    DropdownItem,
+    Input,
+    Label,
+    Modal,
+    Toast,
+  } from 'flowbite-svelte'
   import Auth from './Auth.svelte'
   import Dashboard from './Dashboard.svelte'
   import FileFinder from './FileFinder.svelte'
@@ -25,7 +37,9 @@
   } from './store.svelte'
   import type { CollectionSchema } from './types'
 
-  let menu = $state<null | 'site' | 'branch' | 'user'>(null)
+  let siteMenuOpen = $state(false)
+  let branchMenuOpen = $state(false)
+  let userMenuOpen = $state(false)
   let deleteAcctOpen = $state(false)
   let deleteAcctPass = $state('')
   let deleteAcctErr = $state('')
@@ -65,7 +79,9 @@
     const onHash = () => {
       app.hash = location.hash || '#dash'
       app.sidebarOpen = false
-      menu = null
+      siteMenuOpen = false
+      branchMenuOpen = false
+      userMenuOpen = false
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -99,7 +115,7 @@
   })
 
   async function switchSite(id: string) {
-    menu = null
+    siteMenuOpen = false
     const site = app.sites.find((s) => s.id === id)
     if (!site) return
     app.needsReconnect = false
@@ -109,7 +125,7 @@
   }
 
   function openDeleteAccountModal() {
-    menu = null
+    userMenuOpen = false
     deleteAcctPass = ''
     deleteAcctErr = ''
     deleteAcctOpen = true
@@ -140,19 +156,15 @@
 </script>
 
 <svelte:window
-  onclick={() => (menu = null)}
   onkeydown={(e) => {
     if (app.signedInUser && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault()
       app.quickOpen = !app.quickOpen
     } else if (e.key === 'Escape') {
-      if (deleteAcctOpen && !deleteAcctBusy) {
-        deleteAcctOpen = false
-        deleteAcctPass = ''
-        deleteAcctErr = ''
-      }
       app.quickOpen = false
-      menu = null
+      siteMenuOpen = false
+      branchMenuOpen = false
+      userMenuOpen = false
       app.sidebarOpen = false
     }
   }}
@@ -186,99 +198,97 @@
 
     {#if app.signedInUser && activeSite}
       <span class="topbar-sep">/</span>
-      <div class="drop">
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm"
-          title={activeSite.repo}
-          onclick={(e) => { e.stopPropagation(); menu = menu === 'site' ? null : 'site' }}
-        >
-          <Icon name={activeSite.mode === 'github' ? 'github' : 'folder'} size={14} />
-          <span class="topbar-crumb">{activeSite.repo}</span>
-          <Icon name="chevron-down" size={13} />
-        </button>
-        {#if menu === 'site'}
-          <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-          <div class="drop-menu" onclick={(e) => e.stopPropagation()}>
-            <button type="button" class="drop-item" onclick={() => { menu = null; go('sites') }}>
-              <span class="nav-label"><Icon name="sites" size={14} /><span>All sites</span></span>
-              <span class="count">{app.sites.length}</span>
-            </button>
-            <hr class="drop-sep" />
-            {#each app.sites as s (s.id)}
-              <button type="button" class="drop-item" onclick={() => switchSite(s.id)}>
-                <span class="nav-label">
-                  <Icon name={s.mode === 'github' ? 'github' : 'folder'} size={13} />
-                  <span>{s.repo}</span>
-                </span>
-                <span class="muted small">{s.mode}</span>
-              </button>
-            {/each}
-            <hr class="drop-sep" />
-            <button type="button" class="drop-item" onclick={() => { menu = null; openLocalSite() }}>
-              <span class="nav-label"><Icon name="folder-plus" size={14} /><span>Open local folder</span></span>
-            </button>
-            <button type="button" class="drop-item" onclick={() => { menu = null; go('add') }}>
-              <span class="nav-label"><Icon name="plus" size={14} /><span>Add GitHub site</span></span>
-            </button>
-            {#if getEffectiveSiteUrl(activeSite) && isSafeUrl(getEffectiveSiteUrl(activeSite))}
-              <a class="drop-item" href={getEffectiveSiteUrl(activeSite)} target="_blank" rel="noopener">
-                <span class="nav-label"><Icon name="globe" size={14} /><span>Open live site</span></span>
-                <Icon name="external" size={12} />
-              </a>
-            {/if}
-          </div>
+      <button
+        id="dw-site-trigger"
+        type="button"
+        class="btn btn-ghost btn-sm"
+        title={activeSite.repo}
+      >
+        <Icon name={activeSite.mode === 'github' ? 'github' : 'folder'} size={14} />
+        <span class="topbar-crumb">{activeSite.repo}</span>
+        <Icon name="chevron-down" size={13} />
+      </button>
+      <Dropdown
+        triggeredBy="#dw-site-trigger"
+        bind:isOpen={siteMenuOpen}
+        simple
+        placement="bottom-start"
+        class="z-50 w-60 max-h-80 overflow-y-auto p-1"
+      >
+        <DropdownItem class="flex items-center justify-between gap-2 text-xs" onclick={() => { siteMenuOpen = false; go('sites') }}>
+          <span class="nav-label"><Icon name="sites" size={14} /><span>All sites</span></span>
+          <Badge color="gray" class="tabular">{app.sites.length}</Badge>
+        </DropdownItem>
+        <DropdownDivider />
+        {#each app.sites as s (s.id)}
+          <DropdownItem class="flex items-center justify-between gap-2 text-xs" onclick={() => switchSite(s.id)}>
+            <span class="nav-label">
+              <Icon name={s.mode === 'github' ? 'github' : 'folder'} size={13} />
+              <span>{s.repo}</span>
+            </span>
+            <span class="muted small">{s.mode}</span>
+          </DropdownItem>
+        {/each}
+        <DropdownDivider />
+        <DropdownItem class="flex items-center gap-2 text-xs" onclick={() => { siteMenuOpen = false; openLocalSite() }}>
+          <Icon name="folder-plus" size={14} /><span>Open local folder</span>
+        </DropdownItem>
+        <DropdownItem class="flex items-center gap-2 text-xs" onclick={() => { siteMenuOpen = false; go('add') }}>
+          <Icon name="plus" size={14} /><span>Add GitHub site</span>
+        </DropdownItem>
+        {#if getEffectiveSiteUrl(activeSite) && isSafeUrl(getEffectiveSiteUrl(activeSite))}
+          <DropdownItem class="flex items-center justify-between gap-2 text-xs" href={getEffectiveSiteUrl(activeSite)} target="_blank" rel="noopener">
+            <span class="nav-label"><Icon name="globe" size={14} /><span>Open live site</span></span>
+            <Icon name="external" size={12} />
+          </DropdownItem>
         {/if}
-      </div>
+      </Dropdown>
     {/if}
 
     {#if app.signedInUser && app.repo}
       <span class="topbar-sep">/</span>
-      <div class="drop">
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm mono"
-          title={app.repo.at || app.repo.branch}
-          onclick={(e) => { e.stopPropagation(); menu = menu === 'branch' ? null : 'branch' }}
-        >
-          <Icon name={app.repo.at ? 'commit' : 'branch'} size={13} />
-          <span class="topbar-crumb">{app.repo.at ? app.repo.at.slice(0, 7) : app.repo.branch}</span>
-          <Icon name="chevron-down" size={13} />
-        </button>
-        {#if menu === 'branch'}
-          <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-          <div class="drop-menu" onclick={(e) => e.stopPropagation()}>
-            {#each app.repo.branches as b (b.name)}
-              <button
-                type="button"
-                class="drop-item mono"
-                onclick={() => { menu = null; loadSite(app.repo!.site, b.name, undefined) }}
-              >
-                <span class="nav-label"><Icon name="branch" size={13} /><span>{b.name}</span></span>
-                {#if b.name === app.repo.branch && !app.repo.at}<span class="tag tag-accent">active</span>{/if}
-              </button>
-            {/each}
-            {#if app.repo.commits.length}
-              <hr class="drop-sep" />
-              {#each app.repo.commits as c (c.sha)}
-                <button
-                  type="button"
-                  class="drop-item small"
-                  onclick={() => { menu = null; loadSite(app.repo!.site, app.repo!.branch, c.sha) }}
-                >
-                  <span class="nav-label">
-                    <Icon name="commit" size={12} />
-                    <span class="mono">{c.sha.slice(0, 7)}</span>
-                  </span>
-                  <span class="muted" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                    {c.message.split('\n')[0]}
-                  </span>
-                </button>
-              {/each}
-            {/if}
-          </div>
+      <button
+        id="dw-branch-trigger"
+        type="button"
+        class="btn btn-ghost btn-sm mono"
+        title={app.repo.at || app.repo.branch}
+      >
+        <Icon name={app.repo.at ? 'commit' : 'branch'} size={13} />
+        <span class="topbar-crumb">{app.repo.at ? app.repo.at.slice(0, 7) : app.repo.branch}</span>
+        <Icon name="chevron-down" size={13} />
+      </button>
+      <Dropdown
+        triggeredBy="#dw-branch-trigger"
+        bind:isOpen={branchMenuOpen}
+        simple
+        placement="bottom-start"
+        class="z-50 w-72 max-h-80 overflow-y-auto p-1"
+      >
+        {#each app.repo.branches as b (b.name)}
+          <DropdownItem
+            class="flex items-center justify-between gap-2 text-xs mono"
+            onclick={() => { branchMenuOpen = false; loadSite(app.repo!.site, b.name, undefined) }}
+          >
+            <span class="nav-label"><Icon name="branch" size={13} /><span>{b.name}</span></span>
+            {#if b.name === app.repo.branch && !app.repo.at}<Badge color="primary">active</Badge>{/if}
+          </DropdownItem>
+        {/each}
+        {#if app.repo.commits.length}
+          <DropdownDivider />
+          {#each app.repo.commits as c (c.sha)}
+            <DropdownItem
+              class="flex items-center justify-between gap-2 text-xs"
+              onclick={() => { branchMenuOpen = false; loadSite(app.repo!.site, app.repo!.branch, c.sha) }}
+            >
+              <span class="nav-label">
+                <Icon name="commit" size={12} />
+                <span class="mono">{c.sha.slice(0, 7)}</span>
+              </span>
+              <span class="muted truncate">{c.message.split('\n')[0]}</span>
+            </DropdownItem>
+          {/each}
         {/if}
-      </div>
+      </Dropdown>
     {/if}
 
     <div class="topbar-right">
@@ -319,58 +329,58 @@
           </button>
         {/if}
 
-        <div class="drop">
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm"
-            aria-label="Account menu"
-            onclick={(e) => { e.stopPropagation(); menu = menu === 'user' ? null : 'user' }}
-          >
-            <Icon name="more" size={16} />
-          </button>
-          {#if menu === 'user'}
-            <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-            <div class="drop-menu right" onclick={(e) => e.stopPropagation()}>
-              <div class="small muted" style="padding: 5px 8px; font-weight: 500">{app.signedInUser}</div>
-              <hr class="drop-sep" />
-              <button type="button" class="drop-item" onclick={() => { menu = null; go('sites') }}>
-                <span class="nav-label"><Icon name="sites" size={14} /><span>All sites</span></span>
-              </button>
-              <button type="button" class="drop-item" onclick={() => { setDark(!app.dark); menu = null }}>
-                <span class="nav-label">
-                  <Icon name={app.dark ? 'sun' : 'moon'} size={14} />
-                  <span>{app.dark ? 'Light mode' : 'Dark mode'}</span>
-                </span>
-              </button>
-              {#if activeSite}
-                <button type="button" class="drop-item" onclick={() => { menu = null; go('settings') }}>
-                  <span class="nav-label"><Icon name="settings" size={14} /><span>Site Settings</span></span>
-                </button>
-              {/if}
-              {#if app.repo}
-                <button type="button" class="drop-item" onclick={() => { menu = null; go('schemas') }}>
-                  <span class="nav-label"><Icon name="layers" size={14} /><span>Schemas</span></span>
-                </button>
-              {/if}
-              <hr class="drop-sep" />
-              {#if app.tokenUnlocked || app.hasEncryptedToken}
-                <button type="button" class="drop-item" onclick={() => { menu = null; signOut() }}>
-                  <span class="nav-label"><Icon name="github" size={14} /><span>Disconnect GitHub</span></span>
-                </button>
-              {:else}
-                <button type="button" class="drop-item" onclick={() => { menu = null; go('github') }}>
-                  <span class="nav-label"><Icon name="github" size={14} /><span>Connect GitHub</span></span>
-                </button>
-              {/if}
-              <button type="button" class="drop-item" onclick={() => { menu = null; lockSession() }}>
-                <span class="nav-label"><Icon name="logout" size={14} /><span>Lock & sign out</span></span>
-              </button>
-              <button type="button" class="drop-item danger" onclick={openDeleteAccountModal}>
-                <span class="nav-label"><Icon name="trash" size={14} /><span>Delete account</span></span>
-              </button>
-            </div>
+        <button
+          id="dw-user-trigger"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          aria-label="Account menu"
+        >
+          <Icon name="more" size={16} />
+        </button>
+        <Dropdown
+          triggeredBy="#dw-user-trigger"
+          bind:isOpen={userMenuOpen}
+          simple
+          placement="bottom-end"
+          class="z-50 w-56 p-1"
+        >
+          <DropdownHeader class="px-2.5 py-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+            {app.signedInUser}
+          </DropdownHeader>
+          <DropdownItem class="flex items-center gap-2 text-xs" onclick={() => { userMenuOpen = false; go('sites') }}>
+            <Icon name="sites" size={14} /><span>All sites</span>
+          </DropdownItem>
+          <DropdownItem class="flex items-center gap-2 text-xs" onclick={() => { setDark(!app.dark); userMenuOpen = false }}>
+            <Icon name={app.dark ? 'sun' : 'moon'} size={14} />
+            <span>{app.dark ? 'Light mode' : 'Dark mode'}</span>
+          </DropdownItem>
+          {#if activeSite}
+            <DropdownItem class="flex items-center gap-2 text-xs" onclick={() => { userMenuOpen = false; go('settings') }}>
+              <Icon name="settings" size={14} /><span>Site Settings</span>
+            </DropdownItem>
           {/if}
-        </div>
+          {#if app.repo}
+            <DropdownItem class="flex items-center gap-2 text-xs" onclick={() => { userMenuOpen = false; go('schemas') }}>
+              <Icon name="layers" size={14} /><span>Schemas</span>
+            </DropdownItem>
+          {/if}
+          <DropdownDivider />
+          {#if app.tokenUnlocked || app.hasEncryptedToken}
+            <DropdownItem class="flex items-center gap-2 text-xs" onclick={() => { userMenuOpen = false; signOut() }}>
+              <Icon name="github" size={14} /><span>Disconnect GitHub</span>
+            </DropdownItem>
+          {:else}
+            <DropdownItem class="flex items-center gap-2 text-xs" onclick={() => { userMenuOpen = false; go('github') }}>
+              <Icon name="github" size={14} /><span>Connect GitHub</span>
+            </DropdownItem>
+          {/if}
+          <DropdownItem class="flex items-center gap-2 text-xs" onclick={() => { userMenuOpen = false; lockSession() }}>
+            <Icon name="logout" size={14} /><span>Lock & sign out</span>
+          </DropdownItem>
+          <DropdownItem class="flex items-center gap-2 text-xs text-red-600 dark:text-red-400" onclick={openDeleteAccountModal}>
+            <Icon name="trash" size={14} /><span>Delete account</span>
+          </DropdownItem>
+        </Dropdown>
       {/if}
     </div>
   </header>
@@ -485,79 +495,62 @@
   <QuickOpen />
 {/if}
 
-{#if deleteAcctOpen}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-  <div
-    class="backdrop"
-    onclick={() => {
-      if (!deleteAcctBusy) {
-        deleteAcctOpen = false
-        deleteAcctPass = ''
-        deleteAcctErr = ''
-      }
-    }}
-  >
-    <div
-      class="modal"
-      role="dialog"
-      aria-modal="true"
-      tabindex="-1"
-      style="max-width: 420px"
-      onclick={(e) => e.stopPropagation()}
-    >
-      <h2 style="margin-bottom: 8px">Delete account?</h2>
-      <p class="muted small" style="margin: 0 0 14px">
-        Enter the password for <strong>{app.signedInUser}</strong> to permanently delete this account, its saved sites list, and its encrypted GitHub token from this browser. Files on disk and GitHub will not be deleted.
-      </p>
-      <form class="stack" onsubmit={handleDeleteAccountSubmit}>
-        <div>
-          <label class="field-label" for="delete-acct-pass">Password</label>
-          <input
-            id="delete-acct-pass"
-            class="input"
-            type="password"
-            autocomplete="current-password"
-            placeholder="Confirm password"
-            bind:value={deleteAcctPass}
-            disabled={deleteAcctBusy}
-            required
-          />
-        </div>
-        {#if deleteAcctErr}<div class="field-err">{deleteAcctErr}</div>{/if}
-        <div class="row" style="justify-content: flex-end">
-          <button
-            type="button"
-            class="btn btn-sm"
-            disabled={deleteAcctBusy}
-            onclick={() => {
-              deleteAcctOpen = false
-              deleteAcctPass = ''
-              deleteAcctErr = ''
-            }}
-          >
-            Cancel
-          </button>
-          <button type="submit" class="btn btn-sm btn-danger" disabled={deleteAcctBusy}>
-            <Icon name="trash" size={13} />
-            <span>{deleteAcctBusy ? 'Deleting...' : 'Delete account'}</span>
-          </button>
-        </div>
-      </form>
+<Modal
+  bind:open={deleteAcctOpen}
+  size="xs"
+  title="Delete account?"
+  dismissable={!deleteAcctBusy}
+  outsideclose={!deleteAcctBusy}
+  onclose={() => { deleteAcctPass = ''; deleteAcctErr = '' }}
+>
+  <p class="muted small m-0 mb-3">
+    Enter the password for <strong>{app.signedInUser}</strong> to permanently delete this account, its saved sites list, and its encrypted GitHub token from this browser. Files on disk and GitHub will not be deleted.
+  </p>
+  <form class="flex flex-col gap-3" onsubmit={handleDeleteAccountSubmit}>
+    <div>
+      <Label for="delete-acct-pass" class="mb-1 text-xs">Password</Label>
+      <Input
+        id="delete-acct-pass"
+        type="password"
+        autocomplete="current-password"
+        placeholder="Confirm password"
+        bind:value={deleteAcctPass}
+        disabled={deleteAcctBusy}
+        required
+      />
     </div>
-  </div>
-{/if}
+    {#if deleteAcctErr}<div class="field-err">{deleteAcctErr}</div>{/if}
+    <div class="flex justify-end gap-2">
+      <Button
+        size="xs"
+        color="alternative"
+        disabled={deleteAcctBusy}
+        onclick={() => {
+          deleteAcctOpen = false
+          deleteAcctPass = ''
+          deleteAcctErr = ''
+        }}
+      >
+        Cancel
+      </Button>
+      <Button type="submit" size="xs" color="red" disabled={deleteAcctBusy}>
+        <Icon name="trash" size={13} class="mr-1" />
+        <span>{deleteAcctBusy ? 'Deleting...' : 'Delete account'}</span>
+      </Button>
+    </div>
+  </form>
+</Modal>
 
 {#if app.toasts.length}
-  <div class="toasts">
+  <div class="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none">
     {#each app.toasts as t (t.id)}
-      <div
-        class="toast"
-        class:toast-ok={t.kind === 'ok'}
-        class:toast-warn={t.kind === 'warn'}
-        class:toast-err={t.kind === 'err'}
+      <Toast
+        dismissable={false}
+        color={t.kind === 'ok' ? 'green' : t.kind === 'warn' ? 'yellow' : t.kind === 'err' ? 'red' : 'gray'}
+        class="pointer-events-auto shadow-lg border border-gray-200 dark:border-gray-700"
       >
         {t.text}
-      </div>
+      </Toast>
     {/each}
   </div>
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Modal } from 'flowbite-svelte'
   import Icon from './Icon.svelte'
   import { isSafeUrl } from './frontmatter'
   import {
@@ -224,22 +225,22 @@
   {/if}
 </div>
 
-{#if confirmRemoveId}
+<Modal
+  open={!!confirmRemoveId}
+  size="xs"
+  outsideclose
+  title="Remove site?"
+  onclose={() => (confirmRemoveId = null)}
+>
   {@const target = app.sites.find((s) => s.id === confirmRemoveId)}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-  <div class="backdrop" onclick={() => (confirmRemoveId = null)}>
-    <div class="modal" role="dialog" aria-modal="true" tabindex="-1" style="max-width: 420px" onclick={(e) => e.stopPropagation()}>
-      <h2 style="margin-bottom: 8px">Remove site?</h2>
-      <p class="muted small" style="margin: 0 0 16px">
-        Remove <strong class="mono">{target?.repo}</strong> from your Driftwood site list? Your repository and local files on disk will not be deleted.
-      </p>
-      <div class="row" style="justify-content: flex-end">
-        <button type="button" class="btn btn-sm" onclick={() => (confirmRemoveId = null)}>Cancel</button>
-        <button type="button" class="btn btn-sm btn-danger" onclick={() => handleConfirmRemove(confirmRemoveId!)}>
-          <Icon name="trash" size={13} />
-          <span>Remove</span>
-        </button>
-      </div>
-    </div>
+  <p class="muted small m-0 mb-4">
+    Remove <strong class="mono">{target?.repo}</strong> from your Driftwood site list? Your repository and local files on disk will not be deleted.
+  </p>
+  <div class="flex justify-end gap-2">
+    <Button size="xs" color="alternative" onclick={() => (confirmRemoveId = null)}>Cancel</Button>
+    <Button size="xs" color="red" onclick={() => handleConfirmRemove(confirmRemoveId!)}>
+      <Icon name="trash" size={13} class="mr-1" />
+      <span>Remove</span>
+    </Button>
   </div>
-{/if}
+</Modal>

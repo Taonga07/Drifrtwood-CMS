@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Modal } from 'flowbite-svelte'
   import Icon from './Icon.svelte'
   import { clone, evaluateFilters, globMatch, liveUrlForPage, pageStatus } from './frontmatter'
   import {
@@ -429,72 +430,73 @@
   {/if}
 </div>
 
-{#if modal}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-  <div class="backdrop" onclick={() => (modal = null)}>
-    <div class="modal" role="dialog" aria-modal="true" tabindex="-1" style="max-width: 440px" onclick={(e) => e.stopPropagation()}>
-      <h2 style="margin-bottom: 12px">
-        {#if modal.type === 'newfile'}New file
-        {:else if modal.type === 'newfolder'}New folder
-        {:else if modal.type === 'rename'}Rename
-        {:else if modal.type === 'move'}Move file
-        {:else if modal.type === 'delete'}Confirm delete
-        {:else}Save filter as collection{/if}
-      </h2>
-
-      <form class="stack" onsubmit={(e) => { e.preventDefault(); submitModal() }}>
-        {#if modal.type === 'newfile'}
-          <div>
-            <label class="field-label" for="nf-dir">Folder</label>
-            <input id="nf-dir" class="input mono" bind:value={inputDest} list="dw-folders" />
-          </div>
-          <div>
-            <label class="field-label" for="nf-name">File name</label>
-            <input id="nf-name" class="input mono" bind:value={inputName} placeholder="my-post.md" />
-          </div>
-        {:else if modal.type === 'newfolder'}
-          <div>
-            <label class="field-label" for="nd-name">Folder path</label>
-            <input id="nd-name" class="input mono" bind:value={inputName} placeholder="content/guides" />
-          </div>
-          <label class="row small" style="cursor: pointer">
-            <input type="checkbox" bind:checked={createWithIndex} />
-            <span>Create <code>_index.md</code> (unchecked uses <code>.gitkeep</code>)</span>
-          </label>
-        {:else if modal.type === 'rename'}
-          <div>
-            <label class="field-label" for="rn-name">New name</label>
-            <input id="rn-name" class="input mono" bind:value={inputName} />
-          </div>
-        {:else if modal.type === 'move'}
-          <div>
-            <label class="field-label" for="mv-dir">Destination folder</label>
-            <input id="mv-dir" class="input mono" bind:value={inputDest} list="dw-folders" placeholder="content/posts" />
-          </div>
-        {:else if modal.type === 'delete'}
-          <p class="muted small" style="margin: 0">
-            Stage deletion of <strong class="mono">{modal.target}</strong>{modal.count ? ` and its ${modal.count} file(s)` : ''}?
-          </p>
-        {:else if modal.type === 'savecol'}
-          <div>
-            <label class="field-label" for="sc-name">Collection label</label>
-            <input id="sc-name" class="input" bind:value={inputName} placeholder="Drafts" />
-          </div>
-        {/if}
-
-        <datalist id="dw-folders">
-          {#each allFolders as f (f)}
-            <option value={f}></option>
-          {/each}
-        </datalist>
-
-        <div class="row" style="justify-content: flex-end; margin-top: 6px">
-          <button type="button" class="btn" onclick={() => (modal = null)}>Cancel</button>
-          <button type="submit" class={['btn', modal.type === 'delete' ? 'btn-danger' : 'btn-primary']}>
-            {modal.type === 'delete' ? 'Delete' : 'Confirm'}
-          </button>
+<Modal
+  open={!!modal}
+  size="xs"
+  outsideclose
+  title={
+    modal?.type === 'newfile' ? 'New file'
+    : modal?.type === 'newfolder' ? 'New folder'
+    : modal?.type === 'rename' ? 'Rename'
+    : modal?.type === 'move' ? 'Move file'
+    : modal?.type === 'delete' ? 'Confirm delete'
+    : 'Save filter as collection'
+  }
+  onclose={() => (modal = null)}
+>
+  {#if modal}
+    <form class="flex flex-col gap-3" onsubmit={(e) => { e.preventDefault(); submitModal() }}>
+      {#if modal.type === 'newfile'}
+        <div>
+          <label class="field-label" for="nf-dir">Folder</label>
+          <input id="nf-dir" class="input mono" bind:value={inputDest} list="dw-folders" />
         </div>
-      </form>
-    </div>
-  </div>
-{/if}
+        <div>
+          <label class="field-label" for="nf-name">File name</label>
+          <input id="nf-name" class="input mono" bind:value={inputName} placeholder="my-post.md" />
+        </div>
+      {:else if modal.type === 'newfolder'}
+        <div>
+          <label class="field-label" for="nd-name">Folder path</label>
+          <input id="nd-name" class="input mono" bind:value={inputName} placeholder="content/guides" />
+        </div>
+        <label class="row small" style="cursor: pointer">
+          <input type="checkbox" bind:checked={createWithIndex} />
+          <span>Create <code>_index.md</code> (unchecked uses <code>.gitkeep</code>)</span>
+        </label>
+      {:else if modal.type === 'rename'}
+        <div>
+          <label class="field-label" for="rn-name">New name</label>
+          <input id="rn-name" class="input mono" bind:value={inputName} />
+        </div>
+      {:else if modal.type === 'move'}
+        <div>
+          <label class="field-label" for="mv-dir">Destination folder</label>
+          <input id="mv-dir" class="input mono" bind:value={inputDest} list="dw-folders" placeholder="content/posts" />
+        </div>
+      {:else if modal.type === 'delete'}
+        <p class="muted small m-0">
+          Stage deletion of <strong class="mono">{modal.target}</strong>{modal.count ? ` and its ${modal.count} file(s)` : ''}?
+        </p>
+      {:else if modal.type === 'savecol'}
+        <div>
+          <label class="field-label" for="sc-name">Collection label</label>
+          <input id="sc-name" class="input" bind:value={inputName} placeholder="Drafts" />
+        </div>
+      {/if}
+
+      <datalist id="dw-folders">
+        {#each allFolders as f (f)}
+          <option value={f}></option>
+        {/each}
+      </datalist>
+
+      <div class="mt-1 flex justify-end gap-2">
+        <Button size="xs" color="alternative" onclick={() => (modal = null)}>Cancel</Button>
+        <Button type="submit" size="xs" color={modal.type === 'delete' ? 'red' : 'primary'}>
+          {modal.type === 'delete' ? 'Delete' : 'Confirm'}
+        </Button>
+      </div>
+    </form>
+  {/if}
+</Modal>
