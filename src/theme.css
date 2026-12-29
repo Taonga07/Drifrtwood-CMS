@@ -19,6 +19,28 @@
   --color-primary-950: #092226;
 }
 
+@theme inline {
+  --color-background: var(--ui-background);
+  --color-foreground: var(--ui-foreground);
+  --color-card: var(--ui-card);
+  --color-card-foreground: var(--ui-card-foreground);
+  --color-popover: var(--ui-popover);
+  --color-popover-foreground: var(--ui-popover-foreground);
+  --color-primary: var(--ui-primary);
+  --color-primary-foreground: var(--ui-primary-foreground);
+  --color-secondary: var(--ui-secondary);
+  --color-secondary-foreground: var(--ui-secondary-foreground);
+  --color-muted: var(--ui-muted);
+  --color-muted-foreground: var(--ui-muted-foreground);
+  --color-accent: var(--ui-accent);
+  --color-accent-foreground: var(--ui-accent-foreground);
+  --color-destructive: var(--ui-destructive);
+  --color-destructive-foreground: var(--ui-destructive-foreground);
+  --color-border: var(--ui-border);
+  --color-input: var(--ui-input);
+  --color-ring: var(--ui-ring);
+}
+
 :root {
   --bg: #f5f6f8;
   --surface: #ffffff;
@@ -47,6 +69,27 @@
   --shadow: none;
   --shadow-pop: 0 8px 24px rgba(15, 19, 28, 0.14);
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Scoped tokens for shadcn-svelte / Edra (keeps Driftwood --muted and --accent intact) */
+  --ui-background: #ffffff;
+  --ui-foreground: #14171c;
+  --ui-card: #ffffff;
+  --ui-card-foreground: #14171c;
+  --ui-popover: #ffffff;
+  --ui-popover-foreground: #14171c;
+  --ui-primary: #1b6b74;
+  --ui-primary-foreground: #ffffff;
+  --ui-secondary: #f1f3f6;
+  --ui-secondary-foreground: #14171c;
+  --ui-muted: #f1f3f6;
+  --ui-muted-foreground: #646e7b;
+  --ui-accent: #effafb;
+  --ui-accent-foreground: #14565d;
+  --ui-destructive: #c43636;
+  --ui-destructive-foreground: #ffffff;
+  --ui-border: #e3e6ec;
+  --ui-input: #cdd3dd;
+  --ui-ring: #1b6b74;
 }
 
 body.dark {
@@ -65,6 +108,26 @@ body.dark {
   --ok: #49ba80;
   --shadow: none;
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+  --ui-background: #141820;
+  --ui-foreground: #eceff4;
+  --ui-card: #141820;
+  --ui-card-foreground: #eceff4;
+  --ui-popover: #1b202b;
+  --ui-popover-foreground: #eceff4;
+  --ui-primary: #31a5b2;
+  --ui-primary-foreground: #0d1015;
+  --ui-secondary: #1b202b;
+  --ui-secondary-foreground: #eceff4;
+  --ui-muted: #1b202b;
+  --ui-muted-foreground: #8c96a6;
+  --ui-accent: #16323a;
+  --ui-accent-foreground: #9de2ea;
+  --ui-destructive: #e46c6c;
+  --ui-destructive-foreground: #0d1015;
+  --ui-border: #232936;
+  --ui-input: #343d4f;
+  --ui-ring: #31a5b2;
 }
 
 body.compact {
@@ -1589,4 +1652,53 @@ body.dark .notion-bubble-sep {
   .data-outline { border-right: 0; border-bottom: 1px solid var(--border); padding-bottom: 8px; max-height: 150px; }
   .editor-topbar { flex-wrap: wrap; }
   .schema-field-cols { display: none; }
+}
+
+/* Edra Rich-Text Editor integration */
+.edra-shell {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.edra-toolbar-wrap {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: var(--radius) var(--radius) 0 0;
+  scrollbar-width: thin;
+}
+.edra-surface {
+  position: relative;
+  min-height: 360px;
+  padding: 18px 24px 36px 42px;
+}
+.edra-surface .tiptap {
+  outline: none;
+  min-height: 300px;
+  color: var(--text);
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+.edra-surface .tiptap:focus-visible {
+  outline: none;
+}
+.edra-surface .tiptap a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.edra-surface .tiptap img {
+  max-width: 100%;
+  border-radius: var(--radius);
+}
+@media (max-width: 780px) {
+  .edra-surface { padding: 14px 14px 28px 14px; }
 }

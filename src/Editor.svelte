@@ -1,5 +1,6 @@
 <script lang="ts">
   import Ui from './Ui.svelte'
+  import EdraBody from './EdraBody.svelte'
   import {
     NAV_MODES,
     NAV_MODE_LABELS,
@@ -54,8 +55,10 @@
   let dataFmt = $derived(!isMd ? detectDataFormat(path) : null)
   let isData = $derived(!!dataFmt)
 
-  // Mode: 'gui' (Page/Form), 'tree' (Data tree), 'raw' (Source)
-  let viewMode = $state<'gui' | 'tree' | 'raw'>('gui')
+  // Mode: 'rich' (Edra), 'gui' (Blocks / Data form), 'tree' (Data tree), 'raw' (Source)
+  let viewMode = $state<'rich' | 'gui' | 'tree' | 'raw'>('rich')
+  let richBody = $state('')
+  let richKey = $state(0)
   let rawSource = $state('')
   let loadedPath = $state('')
   let loading = $state(false)
@@ -170,8 +173,16 @@
   let fmNavItems = $derived(allFmFields.map((f) => ({ key: f.key, label: f.label || f.key })))
   let status = $derived(isMd ? pageStatus(meta) : null)
   let liveUrl = $derived(isMd ? liveUrlForPage(siteUrl, schema.contentPath, path) : null)
+  let hasShortcodes = $derived(isMd && /\{\{[<%][\s\S]*?[%>]\}\}/.test(viewMode === 'rich' ? richBody : blocksToMarkdown(blocks)))
   let wordCount = $derived.by(() => {
-    const txt = [meta.title || '', ...blocks.filter((b) => b.type !== 'divider').map((b) => b.content)].join(' ')
+    const bodyText =
+      viewMode === 'rich'
+        ? richBody
+        : blocks
+            .filter((b) => b.type !== 'divider')
+            .map((b) => b.content)
+            .join(' ')
+    const txt = [meta.title || '', bodyText].join(' ')
     const m = txt.trim().match(/\S+/g)
     return m ? m.length : 0
   })
@@ -231,10 +242,15 @@
     fmtBar = null
     scPickerOpen = false
     const startMode = initialMode ?? (p.endsWith('.md') || detectDataFormat(p) ? schema.defaultEditorMode : 'raw')
-    viewMode = startMode === 'raw' ? 'raw' : 'gui'
+    viewMode = startMode === 'raw' ? 'raw' : p.endsWith('.md') ? 'rich' : 'gui'
     readText(p).then((text) => {
       rawSource = text
-      if (p.endsWith('.md')) hydrateFromMarkdown(text)
+      if (p.endsWith('.md')) {
+        hydrateFromMarkdown(text)
+        const hasSc = /\{\{[<%][\s\S]*?[%>]\}\}/.test(richBody)
+        if (startMode !== 'raw') viewMode = hasSc ? 'gui' : 'rich'
+        richKey += 1
+      }
       loading = false
     })
   })
@@ -243,19 +259,35 @@
     const split = splitFrontmatter(source, schema.defaultFormat)
     fmFormat = split.format
     meta = clone(split.meta)
+    richBody = split.body
     blocks = markdownToBlocks(split.body)
     astCache = {}
   }
 
   function serializeMarkdown(): string {
-    return joinFrontmatter(meta, blocksToMarkdown(blocks), fmFormat)
+    const body = viewMode === 'rich' ? richBody : blocksToMarkdown(blocks)
+    return joinFrontmatter(meta, body, fmFormat)
   }
 
-  function switchViewMode(next: 'gui' | 'tree' | 'raw') {
+  function switchViewMode(next: 'rich' | 'gui' | 'tree' | 'raw') {
     if (next === viewMode) return
     if (isMd) {
-      if (viewMode === 'raw' && next === 'gui') hydrateFromMarkdown(rawSource)
-      else if (viewMode === 'gui' && next === 'raw') rawSource = serializeMarkdown()
+      if (viewMode === 'raw') {
+        hydrateFromMarkdown(rawSource)
+        if (next === 'rich') richKey += 1
+      } else if (viewMode === 'rich') {
+        const md = joinFrontmatter(meta, richBody, fmFormat)
+        rawSource = md
+        if (next === 'gui') {
+          blocks = markdownToBlocks(richBody)
+          astCache = {}
+        }
+      } else if (viewMode === 'gui') {
+        const body = blocksToMarkdown(blocks)
+        richBody = body
+        rawSource = joinFrontmatter(meta, body, fmFormat)
+        if (next === 'rich') richKey += 1
+      }
     }
     viewMode = next
     fmtBar = null
@@ -263,10 +295,17 @@
     blockMenuState = null
   }
 
+  async function uploadEdraImage(file: File): Promise<string> {
+    const md = await uploadImageAsset(file)
+    const match = md?.match(/\(([^)]+)\)\s*$/)
+    if (match?.[1]) return match[1]
+    throw new Error('Image upload unavailable in read-only mode')
+  }
+
   function persist(silent = false) {
     if (isReadOnly) return
-    const nextText = isMd && viewMode === 'gui' ? serializeMarkdown() : rawSource
-    if (isMd && viewMode === 'gui') rawSource = nextText
+    const nextText = isMd && (viewMode === 'gui' || viewMode === 'rich') ? serializeMarkdown() : rawSource
+    if (isMd && (viewMode === 'gui' || viewMode === 'rich')) rawSource = nextText
     saveDraft(path, nextText)
     dirty = false
     if (!silent) notify(`Saved ${path} to drafts`, 'ok')
@@ -606,7 +645,8 @@
       {/if}
       <div class="segmented">
         {#if isMd}
-          <button type="button" class={['seg-btn', viewMode === 'gui' && 'active']} onclick={() => switchViewMode('gui')}>Page</button>
+          <button type="button" class={['seg-btn', viewMode === 'rich' && 'active']} onclick={() => switchViewMode('rich')}>Rich</button>
+          <button type="button" class={['seg-btn', viewMode === 'gui' && 'active']} onclick={() => switchViewMode('gui')}>Blocks</button>
         {:else if isData}
           <button type="button" class={['seg-btn', viewMode === 'gui' && 'active']} onclick={() => switchViewMode('gui')}>Form</button>
           <button type="button" class={['seg-btn', viewMode === 'tree' && 'active']} onclick={() => switchViewMode('tree')}>Tree</button>
@@ -673,14 +713,18 @@
     </div>
 
   {:else}
-    <!-- Notion-like Zero-Tiptap Markdown Block Editor -->
+    <!-- Markdown Editor: Frontmatter Properties + Edra Rich Text or Blocks -->
     <div class="editor-sheet notion-sheet">
       {#if !isReadOnly}
         <div class="notion-page-actions">
           <button type="button" class="notion-action-btn" onclick={() => { fmExpanded = true; addingProp = true }}><Ui kind="icon" name="plus" size={12} /><span>Add property</span></button>
-          <button type="button" class="notion-action-btn" onclick={() => (scPickerOpen = !scPickerOpen)}><Ui kind="icon" name="braces" size={12} /><span>Insert shortcode</span></button>
-          <button type="button" class="notion-action-btn" onclick={() => insertBlockAfter(blocks.length - 1, { id: blockId(), type: 'text', content: '' })}><Ui kind="icon" name="plus" size={12} /><span>Add block</span></button>
-          <button type="button" class="notion-action-btn" onclick={() => fileInput?.click()}><Ui kind="icon" name="upload" size={12} /><span>Upload image</span></button>
+          {#if viewMode === 'gui'}
+            <button type="button" class="notion-action-btn" onclick={() => (scPickerOpen = !scPickerOpen)}><Ui kind="icon" name="braces" size={12} /><span>Insert shortcode</span></button>
+            <button type="button" class="notion-action-btn" onclick={() => insertBlockAfter(blocks.length - 1, { id: blockId(), type: 'text', content: '' })}><Ui kind="icon" name="plus" size={12} /><span>Add block</span></button>
+            <button type="button" class="notion-action-btn" onclick={() => fileInput?.click()}><Ui kind="icon" name="upload" size={12} /><span>Upload image</span></button>
+          {:else}
+            <button type="button" class="notion-action-btn" onclick={() => { switchViewMode('gui'); scPickerOpen = true }}><Ui kind="icon" name="braces" size={12} /><span>Shortcode blocks</span></button>
+          {/if}
         </div>
       {/if}
 
@@ -776,6 +820,21 @@
         </div>
       {/if}
 
+      {#if viewMode === 'rich'}
+        {#if hasShortcodes}
+          <div class="card small muted" style="padding: 8px 12px; margin-bottom: 10px; border-color: var(--warn); color: var(--warn)">
+            This page contains Hugo shortcodes. Switch to <strong>Blocks</strong> to edit shortcodes visually without modifying their syntax.
+          </div>
+        {/if}
+        {#key `${loadedPath}:${richKey}`}
+          <EdraBody
+            content={richBody}
+            readOnly={isReadOnly}
+            onUpdate={(md) => { richBody = md; markChanged(true) }}
+            onUploadImage={uploadEdraImage}
+          />
+        {/key}
+      {:else}
       <!-- Block Array Canvas -->
       <div class="stack" style="gap: 6px">
         {#each blocks as b, idx (b.id)}
@@ -899,18 +958,25 @@
           </div>
         {/each}
       </div>
+      {/if}
     </div>
 
     <div class="editor-footer">
       <div class="row" style="gap: 4px">
-        <button type="button" class="btn btn-ghost btn-sm" disabled={!past.length || isReadOnly} onclick={undo}><Ui kind="icon" name="undo" size={13} /><span>Undo</span></button>
-        <button type="button" class="btn btn-ghost btn-sm" disabled={!future.length || isReadOnly} onclick={redo}><Ui kind="icon" name="redo" size={13} /><span>Redo</span></button>
-        <button type="button" class="btn btn-ghost btn-sm" disabled={isReadOnly} onclick={() => insertBlockAfter(blocks.length - 1, { id: blockId(), type: 'text', content: '' })}><Ui kind="icon" name="plus" size={13} /><span>Block</span></button>
-        <button type="button" class="btn btn-ghost btn-sm" disabled={isReadOnly} onclick={() => (scPickerOpen = !scPickerOpen)}><Ui kind="icon" name="braces" size={13} /><span>Shortcode</span></button>
+        {#if viewMode === 'gui'}
+          <button type="button" class="btn btn-ghost btn-sm" disabled={!past.length || isReadOnly} onclick={undo}><Ui kind="icon" name="undo" size={13} /><span>Undo</span></button>
+          <button type="button" class="btn btn-ghost btn-sm" disabled={!future.length || isReadOnly} onclick={redo}><Ui kind="icon" name="redo" size={13} /><span>Redo</span></button>
+          <button type="button" class="btn btn-ghost btn-sm" disabled={isReadOnly} onclick={() => insertBlockAfter(blocks.length - 1, { id: blockId(), type: 'text', content: '' })}><Ui kind="icon" name="plus" size={13} /><span>Block</span></button>
+          <button type="button" class="btn btn-ghost btn-sm" disabled={isReadOnly} onclick={() => (scPickerOpen = !scPickerOpen)}><Ui kind="icon" name="braces" size={13} /><span>Shortcode</span></button>
+        {:else}
+          <span class="small muted">Rich editor · type <span class="mono">/</span> for commands</span>
+        {/if}
       </div>
       <div class="row small tabular" style="gap: 8px">
-        <span>{blocks.length} blocks</span>
-        <span class="meta-sep">·</span>
+        {#if viewMode === 'gui'}
+          <span>{blocks.length} blocks</span>
+          <span class="meta-sep">·</span>
+        {/if}
         <span>{wordCount} words</span>
         <span class="meta-sep">·</span>
         <span>{readMins} min read</span>
