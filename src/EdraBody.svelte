@@ -46,28 +46,31 @@
 
   $effect(() => {
     const incoming = content || ''
-    if (!editor || !hydrated) return
-    if (incoming === lastEmitted) return
+    if (!editor || !hydrated || incoming === lastEmitted) return
     lastEmitted = incoming
     editor.commands.setContent(incoming, { contentType: 'markdown', emitUpdate: false })
   })
 </script>
 
+{#snippet editorToolbar()}
+  {#if !readOnly}
+    <div class="edra-toolbar-wrap"><Edra.Toolbar /></div>
+  {/if}
+{/snippet}
+
+{#snippet editorSurface()}
+  <div class="edra-surface">
+    {#if !readOnly}<Edra.BubbleMenu />{/if}
+    {#if !readOnly}<Edra.DragHandle type="extended" />{/if}
+    <Edra.Content />
+  </div>
+{/snippet}
+
 <div class="edra-shell">
   {#if editor}
     <Edra {editor}>
-      {#if !readOnly}
-        <div class="edra-toolbar-wrap">
-          <Edra.Toolbar />
-        </div>
-      {/if}
-      <div class="edra-surface">
-        {#if !readOnly}
-          <Edra.BubbleMenu />
-          <Edra.DragHandle type="extended" />
-        {/if}
-        <Edra.Content />
-      </div>
+      {@render editorToolbar()}
+      {@render editorSurface()}
     </Edra>
   {:else}
     <div class="muted small" style="padding: 24px">Initializing rich-text editor...</div>

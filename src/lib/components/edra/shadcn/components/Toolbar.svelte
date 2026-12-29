@@ -8,13 +8,14 @@
 	import Colors from './tools/Colors.svelte';
 	import Export from './tools/Export.svelte';
 	import Tooltip from './Tooltip.svelte';
+
 	interface Props {
 		class?: string;
 	}
+	type CommandItem = (typeof commands)[string][number];
+
 	const { class: className }: Props = $props();
-
 	const editor = getEditor();
-
 	const transaction = useEditorTransaction(editor);
 	const commandsKeys = Object.keys(commands);
 
@@ -25,50 +26,51 @@
 		);
 	}
 
-	function isActive(command: (typeof commands)[string][number]): boolean {
+	function isActive(command: CommandItem): boolean {
 		void transaction.version;
 		return command.isActive?.(editor) ?? false;
 	}
-	function isClickable(command: (typeof commands)[string][number]): boolean {
+
+	function isClickable(command: CommandItem): boolean {
 		void transaction.version;
 		return command.clickable?.(editor) ?? true;
 	}
+
+	function handleAI(e: MouseEvent) {
+		e.preventDefault();
+		addAIHighlight(editor);
+	}
 </script>
 
-<div class={cn('flex h-full w-fit items-center gap-2', className)}>
+{#snippet aiButton()}
 	{#if useAI()}
 		<Tooltip tooltip="Use AI">
-			<Button
-				onmousedown={(e: MouseEvent) => {
-					e.preventDefault();
-					addAIHighlight(editor);
-				}}
-				variant="ghost"
-				size="icon"
-			>
-				<WandSparkles />
-			</Button>
+			<Button onmousedown={handleAI} variant="ghost" size="icon"><WandSparkles /></Button>
 		</Tooltip>
 	{/if}
+{/snippet}
+
+{#snippet cmdButton(command: CommandItem)}
+	{@const Icon = command.icon}
+	{@const activeClass = cn(isActive(command) && 'bg-muted text-primary')}
+	<Tooltip tooltip={command.tooltip} shortCut={command.shortCut ?? ''}>
+		<Button variant="ghost" size="icon" class={activeClass} disabled={!isClickable(command)} onclick={() => command.onClick?.(editor)}>
+			<Icon />
+		</Button>
+	</Tooltip>
+{/snippet}
+
+{#snippet cmdGroup(key: string)}
+	{#each commands[key] as command, idx (idx)}
+		{@render cmdButton(command)}
+	{/each}
+	<Separator orientation="vertical" class="h-6!" />
+{/snippet}
+
+<div class={cn('flex h-full w-fit items-center gap-2', className)}>
+	{@render aiButton()}
 	{#each commandsKeys as key (key)}
-		{@const group = commands[key]}
-		{#each group as command, idx (idx)}
-			{@const Icon = command.icon}
-			<Tooltip tooltip={command.tooltip} shortCut={command.shortCut ?? ''}>
-				<Button
-					variant="ghost"
-					size="icon"
-					class={cn(isActive(command) && 'bg-muted text-primary')}
-					disabled={!isClickable(command)}
-					onclick={() => {
-						command.onClick?.(editor);
-					}}
-				>
-					<Icon />
-				</Button>
-			</Tooltip>
-		{/each}
-		<Separator orientation="vertical" class="h-6!" />
+		{@render cmdGroup(key)}
 	{/each}
 	<Colors />
 	<Export />

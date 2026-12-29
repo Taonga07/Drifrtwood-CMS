@@ -21,56 +21,62 @@
 		mediaRef?: HTMLElement;
 	}
 
-	const {
-		node,
-		editor,
-		selected,
-		deleteNode,
-		updateAttributes,
-		children,
-		mediaRef = $bindable()
-	}: MediaExtendedProps = $props();
+	const { node, editor, selected, deleteNode, updateAttributes, children, mediaRef = $bindable() }: MediaExtendedProps = $props();
 
-	const minWidthPercent = 20;
-	const maxWidthPercent = 100;
+	const MIN_WIDTH = 20;
+	const MAX_WIDTH = 100;
+	const ALIGN_OPTIONS = [
+		{ value: 'left', icon: AlignLeft, title: strings.extension.media.alignLeft },
+		{ value: 'center', icon: AlignCenter, title: strings.extension.media.alignCenter },
+		{ value: 'right', icon: AlignRight, title: strings.extension.media.alignRight }
+	] as const;
 
 	let nodeRef = $state<HTMLElement>();
-
 	let resizing = $state(false);
 	let resizingInitialWidthPercent = $state(0);
 	let resizingInitialMouseX = $state(0);
 	let resizingPosition = $state<'left' | 'right'>('left');
 	let openedMore = $state(false);
 
-	function handleResizingPosition(e: MouseEvent, position: 'left' | 'right') {
-		startResize(e);
-		resizingPosition = position;
-	}
+	const wrapperClass = $derived(cn(
+		'relative my-4! flex flex-col rounded-md border border-transparent',
+		selected && 'is-media-selected',
+		node.attrs.align === 'left' && 'left-0 translate-x-0',
+		node.attrs.align === 'center' && 'left-1/2 -translate-x-1/2',
+		node.attrs.align === 'right' && 'left-full -translate-x-full'
+	));
+	const toolbarClass = $derived(cn(
+		'absolute -top-2 left-[calc(50%-3rem)] z-50! flex items-center gap-1 rounded-md border bg-background/50 p-1 opacity-0 backdrop-blur-sm transition-opacity',
+		!resizing && 'group-hover:opacity-100',
+		openedMore && 'opacity-100'
+	));
+	const moreTriggerClass = buttonVariants({ variant: 'ghost', size: 'icon-xs' });
 
-	function startResize(e: MouseEvent) {
-		e.preventDefault();
+	function captureInitialWidth(clientX: number) {
 		resizing = true;
-		resizingInitialMouseX = e.clientX;
-		if (mediaRef && nodeRef?.parentElement) {
-			const currentWidth = mediaRef.offsetWidth;
-			const parentWidth = nodeRef.parentElement.offsetWidth;
-			resizingInitialWidthPercent = (currentWidth / parentWidth) * 100;
-		}
+		resizingInitialMouseX = clientX;
+		if (!mediaRef || !nodeRef?.parentElement) return;
+		resizingInitialWidthPercent = (mediaRef.offsetWidth / nodeRef.parentElement.offsetWidth) * 100;
 	}
 
-	function resize(e: MouseEvent) {
+	function applyResize(clientX: number) {
 		if (!resizing || !nodeRef?.parentElement) return;
-		let dx = e.clientX - resizingInitialMouseX;
-		if (resizingPosition === 'left') {
-			dx = resizingInitialMouseX - e.clientX;
-		}
-		const parentWidth = nodeRef.parentElement.offsetWidth;
-		const deltaPercent = (dx / parentWidth) * 100;
-		const newWidthPercent = Math.max(
-			Math.min(resizingInitialWidthPercent + deltaPercent, maxWidthPercent),
-			minWidthPercent
-		);
-		updateAttributes({ width: `${newWidthPercent}%` });
+		const dx = resizingPosition === 'left' ? resizingInitialMouseX - clientX : clientX - resizingInitialMouseX;
+		const delta = (dx / nodeRef.parentElement.offsetWidth) * 100;
+		const next = Math.max(Math.min(resizingInitialWidthPercent + delta, MAX_WIDTH), MIN_WIDTH);
+		updateAttributes({ width: `${next}%` });
+	}
+
+	function handleStart(e: MouseEvent, position: 'left' | 'right') {
+		e.preventDefault();
+		resizingPosition = position;
+		captureInitialWidth(e.clientX);
+	}
+
+	function handleTouchStart(e: TouchEvent, position: 'left' | 'right') {
+		e.preventDefault();
+		resizingPosition = position;
+		captureInitialWidth(e.touches[0].clientX);
 	}
 
 	function endResize() {
@@ -79,205 +85,100 @@
 		resizingInitialWidthPercent = 0;
 	}
 
-	function handleTouchStart(e: TouchEvent, position: 'left' | 'right') {
-		e.preventDefault();
-		resizing = true;
-		resizingPosition = position;
-		resizingInitialMouseX = e.touches[0].clientX;
-		if (mediaRef && nodeRef?.parentElement) {
-			const currentWidth = mediaRef.offsetWidth;
-			const parentWidth = nodeRef.parentElement.offsetWidth;
-			resizingInitialWidthPercent = (currentWidth / parentWidth) * 100;
-		}
+	function handleMouseMove(e: MouseEvent) {
+		applyResize(e.clientX);
 	}
 
 	function handleTouchMove(e: TouchEvent) {
-		if (!resizing || !nodeRef?.parentElement) return;
-		let dx = e.touches[0].clientX - resizingInitialMouseX;
-		if (resizingPosition === 'left') {
-			dx = resizingInitialMouseX - e.touches[0].clientX;
-		}
-		const parentWidth = nodeRef.parentElement.offsetWidth;
-		const deltaPercent = (dx / parentWidth) * 100;
-		const newWidthPercent = Math.max(
-			Math.min(resizingInitialWidthPercent + deltaPercent, maxWidthPercent),
-			minWidthPercent
-		);
-		updateAttributes({ width: `${newWidthPercent}%` });
+		applyResize(e.touches[0].clientX);
 	}
 
-	function handleTouchEnd() {
-		resizing = false;
-		resizingInitialMouseX = 0;
-		resizingInitialWidthPercent = 0;
+	function addCaption() {
+		if (node.attrs.title !== null && node.attrs.title.trim() !== '') return;
+		updateAttributes({ title: strings.extension.media.captionPlaceholder });
 	}
+
+	function handleTitleChange(e: Event) {
+		updateAttributes({ title: (e.target as HTMLInputElement).value });
+	}
+
+	const MENU_ACTIONS = [
+		{ icon: Captions, label: strings.extension.media.caption, danger: false, run: addCaption },
+		{ icon: CopyIcon, label: strings.extension.media.duplicate, danger: false, run: () => duplicateContent(editor, node) },
+		{ icon: Fullscreen, label: strings.extension.media.fullscreen, danger: false, run: () => updateAttributes({ width: '100%' }) },
+		{ icon: Trash, label: strings.extension.media.delete, danger: true, run: () => deleteNode() }
+	];
 
 	onMount(() => {
-		// Attach id to nodeRef
 		nodeRef = document.getElementById('resizable-container-media') as HTMLDivElement;
-
-		// Mouse events
-		window.addEventListener('mousemove', resize);
+		window.addEventListener('mousemove', handleMouseMove);
 		window.addEventListener('mouseup', endResize);
-		// Touch events
 		window.addEventListener('touchmove', handleTouchMove);
-		window.addEventListener('touchend', handleTouchEnd);
+		window.addEventListener('touchend', endResize);
 	});
 
 	onDestroy(() => {
-		window.removeEventListener('mousemove', resize);
+		window.removeEventListener('mousemove', handleMouseMove);
 		window.removeEventListener('mouseup', endResize);
 		window.removeEventListener('touchmove', handleTouchMove);
-		window.removeEventListener('touchend', handleTouchEnd);
+		window.removeEventListener('touchend', endResize);
 	});
 </script>
 
-<NodeViewWrapper
-	id="resizable-container-media"
-	class={cn(
-		'relative my-4! flex flex-col rounded-md border border-transparent',
-		selected && 'is-media-selected',
-		node.attrs.align === 'left' && 'left-0 translate-x-0',
-		node.attrs.align === 'center' && 'left-1/2 -translate-x-1/2',
-		node.attrs.align === 'right' && 'left-full -translate-x-full'
-	)}
-	style={`width: ${node.attrs.width}`}
->
-	<div class={cn('group relative flex flex-col rounded-md', resizing && '')}>
-		{@render children()}
-		{#if node.attrs.title !== null && node.attrs.title.trim() !== ''}
-			<input
-				value={node.attrs.title}
-				type="text"
-				class="my-1 w-full bg-transparent text-center text-sm text-muted-foreground outline-none"
-				onchange={(e) => {
-					const target = e.target as HTMLInputElement;
-					updateAttributes({ title: target.value });
-				}}
-			/>
-		{/if}
-		{#if editor.isEditable}
-			<div
-				role="button"
-				tabindex="0"
-				aria-label={strings.extension.media.back}
-				class="absolute inset-y-0 z-20 flex w-5 cursor-col-resize items-center justify-start p-2"
-				style="left: 0px"
-				onmousedown={(event: MouseEvent) => {
-					handleResizingPosition(event, 'left');
-				}}
-				ontouchstart={(event: TouchEvent) => {
-					handleTouchStart(event, 'left');
-				}}
-			>
-				<div
-					class="z-20 h-16 w-1 rounded-xl border bg-muted opacity-0 transition-all group-hover:opacity-100"
-				></div>
-			</div>
+{#snippet captionInput()}
+	{#if node.attrs.title !== null && node.attrs.title.trim() !== ''}
+		<input value={node.attrs.title} type="text" class="my-1 w-full bg-transparent text-center text-sm text-muted-foreground outline-none" onchange={handleTitleChange} />
+	{/if}
+{/snippet}
 
-			<div
-				role="button"
-				tabindex="0"
-				aria-label={strings.extension.media.back}
-				class="absolute inset-y-0 z-20 flex w-5 cursor-col-resize items-center justify-end p-2"
-				style="right: 0px"
-				onmousedown={(event: MouseEvent) => {
-					handleResizingPosition(event, 'right');
-				}}
-				ontouchstart={(event: TouchEvent) => {
-					handleTouchStart(event, 'right');
-				}}
-			>
-				<div
-					class="z-20 h-16 w-1 rounded-xl border bg-muted opacity-0 transition-all group-hover:opacity-100"
-				></div>
-			</div>
-			<div
-				class={cn(
-					'absolute -top-2 left-[calc(50%-3rem)] z-50! flex items-center gap-1 rounded-md border bg-background/50 p-1 opacity-0 backdrop-blur-sm transition-opacity',
-					!resizing && 'group-hover:opacity-100',
-					openedMore && 'opacity-100'
-				)}
-			>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					class={cn(node.attrs.align === 'left' && 'bg-muted')}
-					onclick={() => updateAttributes({ align: 'left' })}
-					title={strings.extension.media.alignLeft}
-				>
-					<AlignLeft />
-				</Button>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					class={cn(node.attrs.align === 'center' && 'bg-muted')}
-					onclick={() => updateAttributes({ align: 'center' })}
-					title={strings.extension.media.alignCenter}
-				>
-					<AlignCenter />
-				</Button>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					class={cn(node.attrs.align === 'right' && 'bg-muted')}
-					onclick={() => updateAttributes({ align: 'right' })}
-					title={strings.extension.media.alignRight}
-				>
-					<AlignRight />
-				</Button>
-				<DropdownMenu.Root
-					bind:open={openedMore}
-					onOpenChange={(value: boolean) => (openedMore = value)}
-				>
-					<DropdownMenu.Trigger
-						class={buttonVariants({ variant: 'ghost', size: 'icon-xs' })}
-						title={strings.extension.media.moreOptions}
-					>
-						<EllipsisVertical />
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Content align="start" class="mt-1 overflow-auto text-sm">
-						<DropdownMenu.Item
-							onclick={() => {
-								if (node.attrs.title === null || node.attrs.title.trim() === '')
-									updateAttributes({
-										title: strings.extension.media.captionPlaceholder
-									});
-							}}
-						>
-							<Captions />
-							{strings.extension.media.caption}
-						</DropdownMenu.Item>
-						<DropdownMenu.Item
-							onclick={() => {
-								duplicateContent(editor, node);
-							}}
-						>
-							<CopyIcon />
-							{strings.extension.media.duplicate}
-						</DropdownMenu.Item>
-						<DropdownMenu.Item
-							onclick={() => {
-								updateAttributes({
-									width: '100%'
-								});
-							}}
-						>
-							<Fullscreen />
-							{strings.extension.media.fullscreen}
-						</DropdownMenu.Item>
-						<DropdownMenu.Item
-							onclick={() => {
-								deleteNode();
-							}}
-							class="text-destructive"
-						>
-							<Trash />
-							{strings.extension.media.delete}
-						</DropdownMenu.Item>
-					</DropdownMenu.Content>
-				</DropdownMenu.Root>
-			</div>
-		{/if}
+{#snippet resizeHandle(side: 'left' | 'right')}
+	{@const posClass = side === 'left' ? 'justify-start left-0' : 'justify-end right-0'}
+	<div role="button" tabindex="0" aria-label={strings.extension.media.back} class={`absolute inset-y-0 z-20 flex w-5 cursor-col-resize items-center p-2 ${posClass}`} onmousedown={(e: MouseEvent) => handleStart(e, side)} ontouchstart={(e: TouchEvent) => handleTouchStart(e, side)}>
+		<div class="z-20 h-16 w-1 rounded-xl border bg-muted opacity-0 transition-all group-hover:opacity-100"></div>
+	</div>
+{/snippet}
+
+{#snippet alignButton(opt: (typeof ALIGN_OPTIONS)[number])}
+	{@const Icon = opt.icon}
+	<Button variant="ghost" size="icon-xs" class={cn(node.attrs.align === opt.value && 'bg-muted')} onclick={() => updateAttributes({ align: opt.value })} title={opt.title}>
+		<Icon />
+	</Button>
+{/snippet}
+
+{#snippet menuItem(action: (typeof MENU_ACTIONS)[number])}
+	{@const Icon = action.icon}
+	<DropdownMenu.Item onclick={action.run} class={action.danger ? 'text-destructive' : ''}>
+		<Icon />
+		{action.label}
+	</DropdownMenu.Item>
+{/snippet}
+
+{#snippet moreMenu()}
+	<DropdownMenu.Root bind:open={openedMore} onOpenChange={(v: boolean) => (openedMore = v)}>
+		<DropdownMenu.Trigger class={moreTriggerClass} title={strings.extension.media.moreOptions}>
+			<EllipsisVertical />
+		</DropdownMenu.Trigger>
+		<DropdownMenu.Content align="start" class="mt-1 overflow-auto text-sm">
+			{#each MENU_ACTIONS as action (action.label)}{@render menuItem(action)}{/each}
+		</DropdownMenu.Content>
+	</DropdownMenu.Root>
+{/snippet}
+
+{#snippet editOverlay()}
+	{#if editor.isEditable}
+		{@render resizeHandle('left')}
+		{@render resizeHandle('right')}
+		<div class={toolbarClass}>
+			{#each ALIGN_OPTIONS as opt (opt.value)}{@render alignButton(opt)}{/each}
+			{@render moreMenu()}
+		</div>
+	{/if}
+{/snippet}
+
+<NodeViewWrapper id="resizable-container-media" class={wrapperClass} style={`width: ${node.attrs.width}`}>
+	<div class="group relative flex flex-col rounded-md">
+		{@render children()}
+		{@render captionInput()}
+		{@render editOverlay()}
 	</div>
 </NodeViewWrapper>

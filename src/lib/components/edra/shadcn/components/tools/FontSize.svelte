@@ -7,13 +7,9 @@
 
 	const editor = getEditor();
 	const transaction = useEditorTransaction(editor);
+	const portal = { to: editor.view.dom.parentElement ?? undefined };
 
-	const currentSize = () => {
-		void transaction.version;
-		return editor.getAttributes('textStyle').fontSize || '';
-	};
-
-	const FONT_SIZE = [
+	const FONT_SIZES = [
 		{ label: 'Tiny', value: '0.7rem' },
 		{ label: 'Smaller', value: '0.75rem' },
 		{ label: 'Small', value: '0.9rem' },
@@ -22,39 +18,34 @@
 		{ label: 'Extra Large', value: '1.5rem' }
 	];
 
-	const currentLabel = $derived.by(() => {
-		const l = FONT_SIZE.find((f) => f.value === currentSize());
-		if (l) return l.label.split(' ')[0];
-		return 'Medium';
-	});
+	const currentSize = () => {
+		void transaction.version;
+		return editor.getAttributes('textStyle').fontSize || '';
+	};
+
+	const currentLabel = $derived(
+		FONT_SIZES.find((f) => f.value === currentSize())?.label.split(' ')[0] ?? 'Medium'
+	);
 </script>
 
+{#snippet sizeTrigger()}
+	<DropdownMenu.Trigger class={buttonVariants({ variant: 'ghost' })}>
+		<span>{currentLabel}</span>
+		<ChevronDown class="size-2! text-muted-foreground" />
+	</DropdownMenu.Trigger>
+{/snippet}
+
+{#snippet sizeItem(fontSize: { label: string; value: string })}
+	<DropdownMenu.Item onclick={() => editor.chain().focus().setFontSize(fontSize.value).run()}>
+		{fontSize.label}
+		<DropdownMenu.Shortcut>{fontSize.value}</DropdownMenu.Shortcut>
+	</DropdownMenu.Item>
+{/snippet}
+
 <DropdownMenu.Root>
-	<Tooltip tooltip="Font Size">
-		<DropdownMenu.Trigger
-			class={buttonVariants({
-				variant: 'ghost'
-			})}
-		>
-			<span>{currentLabel}</span>
-			<ChevronDown class="size-2! text-muted-foreground" />
-		</DropdownMenu.Trigger>
-	</Tooltip>
-	<DropdownMenu.Content
-		class="w-fit"
-		portalProps={{ to: editor.view.dom.parentElement ?? undefined }}
-	>
+	<Tooltip tooltip="Font Size">{@render sizeTrigger()}</Tooltip>
+	<DropdownMenu.Content class="w-fit" portalProps={portal}>
 		<DropdownMenu.Label>Font Size</DropdownMenu.Label>
-		{#each FONT_SIZE as fontSize (fontSize)}
-			<DropdownMenu.Item
-				onclick={() => {
-					editor.chain().focus().setFontSize(fontSize.value).run();
-				}}
-				>{fontSize.label}
-				<DropdownMenu.Shortcut>
-					{fontSize.value}
-				</DropdownMenu.Shortcut>
-			</DropdownMenu.Item>
-		{/each}
+		{#each FONT_SIZES as fontSize (fontSize)}{@render sizeItem(fontSize)}{/each}
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

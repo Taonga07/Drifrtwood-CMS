@@ -10,19 +10,29 @@
 	import Tooltip from '../Tooltip.svelte';
 	import strings from '../../../strings.js';
 	import { BubbleMenu, getEditor, useEditorState } from '../../../tiptap/index.js';
+	import type { Editor as CoreEditor } from '@tiptap/core';
 
 	const editor = getEditor();
-
 	const editorState = useEditorState({
 		editor,
-		selector: ({ editor }) => ({
-			link: editor.getAttributes('link').href as string
-		})
+		selector: ({ editor }) => ({ link: editor.getAttributes('link').href as string })
 	});
+	const menuOptions = {
+		shift: true,
+		autoPlacement: { allowedPlacements: ['top', 'bottom'] as ('top' | 'bottom')[] },
+		strategy: 'absolute' as const,
+		scrollTarget: editor.view.dom.parentElement ?? window
+	};
 
 	let isEditing = $state(false);
-
 	let linkInput = $derived($editorState.link);
+
+	function shouldShow(props: { editor: CoreEditor }) {
+		if (props.editor.isActive('link')) return true;
+		isEditing = false;
+		linkInput = '';
+		return false;
+	}
 
 	function handleSubmit(e: Event) {
 		e.preventDefault();
@@ -30,93 +40,37 @@
 		isEditing = false;
 		editor.chain().focus().extendMarkRange('link').setLink({ href: linkInput }).run();
 	}
+
+	function startEdit() {
+		isEditing = true;
+		editor.commands.blur();
+	}
 </script>
 
-<BubbleMenu
-	{editor}
-	shouldShow={(props) => {
-		if (props.editor.isActive('link')) {
-			return true;
-		} else {
-			isEditing = false;
-			linkInput = '';
-			return false;
-		}
-	}}
-	options={{
-		shift: true,
-		autoPlacement: {
-			allowedPlacements: ['top', 'bottom']
-		},
-		strategy: 'absolute',
-		scrollTarget: editor.view.dom.parentElement ?? window
-	}}
-	class="flex h-fit w-fit items-center gap-1 rounded-lg border bg-popover p-0!"
->
-	{#if !isEditing}
-		<Tooltip tooltip={strings.menu.link.open}>
-			<Button
-				variant="ghost"
-				title={strings.menu.link.open}
-				size="icon"
-				href={$editorState.link}
-				target="_blank"
-			>
-				<Link />
-			</Button>
+{#snippet linkActions()}
+	<Tooltip tooltip={strings.menu.link.open}>
+		<Button variant="ghost" title={strings.menu.link.open} size="icon" href={$editorState.link} target="_blank"><Link /></Button>
+	</Tooltip>
+	<Tooltip tooltip={strings.menu.link.edit}>
+		<Button variant="ghost" size="icon" title={strings.menu.link.edit} onclick={startEdit}><Edit /></Button>
+	</Tooltip>
+	<Tooltip tooltip={strings.menu.link.copy}>
+		<Button variant="ghost" title={strings.menu.link.copy} size="icon" onclick={() => window.navigator.clipboard.writeText($editorState.link)}><Copy /></Button>
+	</Tooltip>
+	<Tooltip tooltip={strings.menu.link.remove}>
+		<Button variant="ghost" title={strings.menu.link.remove} size="icon" onclick={() => editor.chain().focus().extendMarkRange('link').unsetLink().run()}><Trash2 /></Button>
+	</Tooltip>
+{/snippet}
+
+{#snippet linkForm()}
+	<form transition:slide={{ axis: 'x' }} onsubmit={handleSubmit} class="flex w-96 items-center gap-0.5">
+		<Input bind:value={linkInput} required type="url" placeholder={strings.menu.link.enterLinkPlaceholder} />
+		<Tooltip tooltip={strings.menu.link.enterLinkButton}>
+			<Button type="submit" size="icon"><Check /></Button>
 		</Tooltip>
-		<Tooltip tooltip={strings.menu.link.edit}>
-			<Button
-				variant="ghost"
-				size="icon"
-				title={strings.menu.link.edit}
-				onclick={() => {
-					isEditing = true;
-					editor.commands.blur();
-				}}
-			>
-				<Edit />
-			</Button>
-		</Tooltip>
-		<Tooltip tooltip={strings.menu.link.copy}>
-			<Button
-				variant="ghost"
-				title={strings.menu.link.copy}
-				size="icon"
-				onclick={() => {
-					window.navigator.clipboard.writeText($editorState.link);
-				}}
-			>
-				<Copy />
-			</Button>
-		</Tooltip>
-		<Tooltip tooltip={strings.menu.link.remove}>
-			<Button
-				variant="ghost"
-				title={strings.menu.link.remove}
-				size="icon"
-				onclick={() => editor.chain().focus().extendMarkRange('link').unsetLink().run()}
-			>
-				<Trash2 />
-			</Button>
-		</Tooltip>
-	{:else}
-		<form
-			transition:slide={{ axis: 'x' }}
-			onsubmit={handleSubmit}
-			class="flex w-96 items-center gap-0.5"
-		>
-			<Input
-				bind:value={linkInput}
-				required
-				type="url"
-				placeholder={strings.menu.link.enterLinkPlaceholder}
-			/>
-			<Tooltip tooltip={strings.menu.link.enterLinkButton}>
-				<Button type="submit" size="icon">
-					<Check />
-				</Button>
-			</Tooltip>
-		</form>
-	{/if}
+	</form>
+{/snippet}
+
+<BubbleMenu {editor} {shouldShow} options={menuOptions} class="flex h-fit w-fit items-center gap-1 rounded-lg border bg-popover p-0!">
+	{#if !isEditing}{@render linkActions()}{:else}{@render linkForm()}{/if}
 </BubbleMenu>

@@ -9,10 +9,12 @@
 	import { getEditor, useEditorTransaction } from '../../../tiptap/index.js';
 
 	let open = $state(false);
-
 	let value = $state<string>();
 	const editor = getEditor();
 	const transaction = useEditorTransaction(editor);
+	const portal = { to: document.getElementById('nota-editor') ?? undefined };
+	const triggerClass = buttonVariants({ variant: 'ghost', size: 'icon' });
+
 	function isActive() {
 		void transaction.version;
 		return editor.isActive('link');
@@ -27,32 +29,27 @@
 	}
 </script>
 
+{#snippet linkTrigger()}
+	<div class={triggerClass} class:bg-muted={isActive()}>
+		<Link />
+		<ChevronDown class="size-2! text-muted-foreground" />
+	</div>
+{/snippet}
+
+{#snippet linkForm()}
+	<form class="flex items-center gap-0.5" onsubmit={handleSubmit}>
+		<Input placeholder="Type or paste a link..." bind:value required type="url" />
+		<Tooltip tooltip="Insert link">
+			<Button type="submit" size="icon"><Check /></Button>
+		</Tooltip>
+	</form>
+{/snippet}
+
 <Popover.Root bind:open>
 	<Popover.Trigger>
-		<Tooltip tooltip="Link">
-			<div
-				class={buttonVariants({
-					variant: 'ghost',
-					size: 'icon'
-				})}
-				class:bg-muted={isActive()}
-			>
-				<Link />
-				<ChevronDown class="size-2! text-muted-foreground" />
-			</div>
-		</Tooltip>
+		<Tooltip tooltip="Link">{@render linkTrigger()}</Tooltip>
 	</Popover.Trigger>
-	<Popover.Content
-		portalProps={{ to: document.getElementById('nota-editor') ?? undefined }}
-		class="h-fit w-80 rounded-lg p-0!"
-	>
-		<form class="flex items-center gap-0.5" onsubmit={handleSubmit}>
-			<Input placeholder="Type or paste a link..." bind:value required type="url" />
-			<Tooltip tooltip="Insert link">
-				<Button type="submit" size="icon">
-					<Check />
-				</Button>
-			</Tooltip>
-		</form>
+	<Popover.Content portalProps={portal} class="h-fit w-80 rounded-lg p-0!">
+		{@render linkForm()}
 	</Popover.Content>
 </Popover.Root>
